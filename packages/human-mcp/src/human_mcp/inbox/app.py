@@ -1,0 +1,183 @@
+from collections.abc import AsyncIterator, Awaitable, Callable
+from typing import Literal
+from urllib.parse import urlsplit
+
+import anyio
+from pydantic import BaseModel, ValidationError
+from sse_starlette import EventSourceResponse, ServerSentEvent
+from starlette.applications import Starlette
+from starlette.datastructures import FormData, UploadFile
+from starlette.exceptions import HTTPException
+from starlette.middleware import Middleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, PlainTextResponse, Response
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from human_mcp.inbox.view import SECRETS, masked, render
+from human_mcp.models import Answer, File, FormField, answers_model, comment_field
+from human_mcp.store import Store, Upload
+
+FIELD_PREFIX = "field:"
+LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+UPDATE_SECONDS = 1
+PING_SECONDS = 15
+
+Endpoint = Callable[[Request], Awaitable[Response]]
+Pause = Callable[[], Awaitable[None]]
+
+
+class Reply(BaseModel):
+    action: Literal["done", "failed", "ask", "cannot", "too_much_effort"]
+    text: str = ""
+    remember: bool = False
+    secrets: Literal["mask", "send"] | None = None
+
+
+def from_this_site(request: Request) -> bool:
+    if fetch_site := request.headers.get("sec-fetch-site"):
+        return fetch_site in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    return origin is None or urlsplit(origin).hostname in LOCAL_HOSTS
+
+
+def same_site_only(endpoint: Endpoint) -> Endpoint:
+    async def checked(request: Request) -> Response:
+        if not from_this_site(request):
+            return PlainTextResponse("Answer tasks from the inbox page.", status_code=403)
+        return await endpoint(request)
+
+    return checked
+
+
+async def health(request: Request) -> Response:
+    return PlainTextResponse("ok")
+
+
+def uploads(form: FormData, key: str = "files", field_name: str | None = None) -> list[Upload]:
+    return [
+        Upload(upload.filename, upload.file.read(), field_name)
+        for upload in form.getlist(key)
+        if isinstance(upload, UploadFile) and upload.filename
+    ]
+
+
+def answers(
+    fields: list[FormField], form: FormData, comments: FormField | None, text: str
+) -> tuple[dict[str, Answer], list[Upload]]:
+    given: dict[str, str | list[str]] = {}
+    files: list[Upload] = []
+    for question in fields:
+        key = FIELD_PREFIX + question.name
+        value: str | list[str]
+        if question is comments:
+            value = text.strip()
+        elif isinstance(question, File):
+            chosen = uploads(form, key, question.name)
+            files += chosen
+            value = [upload.name for upload in chosen]
+        else:
+            value = str(form.get(key, "")).strip()
+        if value:
+            given[question.name] = value
+    try:
+        values = answers_model(fields).model_validate(given).model_dump(exclude_none=True)
+    except ValidationError as error:
+        raise HTTPException(400, unanswered(error, fields)) from error
+    return values, files
+
+
+def unanswered(error: ValidationError, fields: list[FormField]) -> str:
+    problem = error.errors()[0]
+    label = next(question.label for question in fields if question.name == problem["loc"][0])
+    return f"{label} needs {'an' if problem['type'] == 'missing' else 'a valid'} answer."
+
+
+def written(text: str) -> str:
+    if not text.strip():
+        raise HTTPException(400, "Write an answer first.")
+    return text
+
+
+async def updates(render_inbox: Callable[[], str], pause: Pause) -> AsyncIterator[str]:
+    shown = None
+    while True:
+        if (inbox := render_inbox()) != shown:
+            shown = inbox
+            yield inbox
+        await pause()
+
+
+def create_app(store: Store) -> Starlette:
+    def render_inbox(template: str = "inbox.html") -> str:
+        return render(template, tasks=store.inbox(), capabilities=store.capabilities())
+
+    async def page(request: Request) -> Response:
+        return HTMLResponse(render_inbox("page.html"))
+
+    async def events(request: Request) -> Response:
+        changes = updates(render_inbox, lambda: anyio.sleep(UPDATE_SECONDS))
+        stream = (ServerSentEvent(inbox, event="inbox") async for inbox in changes)
+        return EventSourceResponse(stream, ping=PING_SECONDS, headers={"X-Accel-Buffering": "no"})
+
+    async def act(request: Request) -> Response:
+        task_id = request.path_params["task_id"]
+        form = await request.form()
+        try:
+            reply = Reply.model_validate(dict(form))
+        except ValidationError as error:
+            raise HTTPException(400, "Unknown action.") from error
+        if reply.secrets is None and SECRETS.search(reply.text):
+            warning = render("secrets.html", task_id=task_id, reply=reply)
+            retarget = {"HX-Retarget": f"#secrets-{task_id}", "HX-Reswap": "innerHTML"}
+            return HTMLResponse(warning, headers=retarget)
+        text = masked(reply.text) if reply.secrets == "mask" else reply.text
+        match reply.action:
+            case "done":
+                closed = complete(task_id, form, text)
+            case "failed":
+                closed = store.fail(task_id, written(text))
+            case "ask":
+                closed = store.ask(task_id, written(text))
+            case decline_kind:
+                closed = store.decline(task_id, decline_kind, text)
+        if not closed:
+            raise HTTPException(409, "This task is no longer open.")
+        if reply.remember:
+            store.remember(task_id)
+        return HTMLResponse(render_inbox())
+
+    def complete(task_id: str, form: FormData, text: str) -> bool:
+        files = uploads(form)
+        fields = store.form(task_id)
+        if not fields:
+            return store.complete(task_id, text if files else written(text), files)
+        comments = comment_field(fields)
+        values, field_files = answers(fields, form, comments, text)
+        return store.complete(task_id, "" if comments else text, files + field_files, values)
+
+    async def add_capability(request: Request) -> Response:
+        form = await request.form()
+        summary = str(form.get("summary", ""))
+        if not any(character.isalnum() for character in summary):
+            raise HTTPException(400, "Describe what you can or can't do.")
+        store.save_capability(summary, can=form.get("can") == "yes")
+        return HTMLResponse(render_inbox())
+
+    async def forget(request: Request) -> Response:
+        store.remove_capability(request.path_params["capability_id"])
+        return HTMLResponse(render_inbox())
+
+    return Starlette(
+        routes=[
+            Route("/health", health),
+            Route("/", page),
+            Route("/events", events),
+            Route("/tasks/{task_id}", same_site_only(act), methods=["POST"]),
+            Route("/capabilities", same_site_only(add_capability), methods=["POST"]),
+            Route("/capabilities/{capability_id}", same_site_only(forget), methods=["DELETE"]),
+            Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
+        ],
+        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)],
+    )

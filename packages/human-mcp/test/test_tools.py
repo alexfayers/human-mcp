@@ -1,0 +1,271 @@
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import INBOX_URL, TASK, Agent, Clock, connect
+from mcp.types import TextContent
+
+from human_mcp.cli import command_notifier
+from human_mcp.config import Config
+from human_mcp.models import DeclineKind
+from human_mcp.report import DECLINED
+from human_mcp.store import Store
+from human_mcp.tools import HumanTools, create_server
+
+pytestmark = pytest.mark.anyio
+
+
+async def test_new_human_has_no_capabilities(agent: Agent) -> None:
+    capabilities = await agent("list_human_capabilities")
+    assert (capabilities["can"], capabilities["cannot"]) == ([], [])
+
+
+async def test_list_shows_open_tasks_filed_from_the_same_directory(
+    store: Store, agent: Agent
+) -> None:
+    asked = await agent.request(cwd="~/git/shop")
+    await agent.request(cwd="~/git/shop", title="Already done")
+    await agent.request(cwd="~/git/other")
+    await agent.request(title="Filed without a directory")
+    store.complete(next(task.id for task in store.inbox() if task.title == "Already done"), "ok")
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop")
+
+    assert capabilities["pending"] == [
+        {"id": asked, "title": TASK["title"], "status": "pending"},
+    ]
+    [unscoped] = (await agent("list_human_capabilities"))["pending"]
+    assert unscoped["title"] == "Filed without a directory"
+
+
+@pytest.mark.parametrize("capability", ["touch-key", "Touch  KEY"])
+async def test_request_the_human_cannot_do_is_rejected_with_the_list(
+    store: Store, agent: Agent, capability: str
+) -> None:
+    store.save_capability("Read dashboards", can=True)
+    store.save_capability("Touch key", can=False)
+
+    token = await agent.token()
+    error = await agent.refused(
+        "request_human", **TASK | {"capability": capability, "token": token}
+    )
+
+    assert "cannot" in error and "read-dashboards" in error
+
+
+async def test_token_holds_while_only_what_the_human_can_do_changes(
+    store: Store, agent: Agent
+) -> None:
+    token = await agent.token()
+    store.save_capability("Review PRs in example/shop", can=True)
+
+    assert await agent("request_human", **TASK | {"token": token})
+
+
+@pytest.mark.parametrize("token", [None, "stale"])
+async def test_request_needs_the_token_of_the_current_list(
+    store: Store, agent: Agent, token: str | None
+) -> None:
+    token = token and await agent.token()
+    store.save_capability("Approve deploys", can=False)
+
+    error = await agent.refused("request_human", **TASK | {"token": token})
+
+    assert "Approve deploys" in error
+    [fresh] = re.findall(r'"token":"([^"]+)"', error)
+    assert fresh == await agent.token() != token
+    assert await agent("request_human", **TASK | {"token": fresh})
+
+
+async def test_request_named_like_a_saved_capability_reuses_it(store: Store, agent: Agent) -> None:
+    store.save_capability("Review PRs in example/shop", can=True)
+
+    await agent.request(capability="review prs in  Example/Shop")
+
+    [task] = store.inbox()
+    assert task.capability == "Review PRs in example/shop"
+
+
+@pytest.mark.parametrize(
+    ("part", "text"),
+    [
+        ("title", "x" * 81),
+        ("steps", "x" * 301),
+        ("steps", "1. a\n2. b\n3. c\n4. d"),
+        ("why", "x" * 161),
+        ("needed", "x" * 161),
+    ],
+)
+async def test_wordy_request_is_rejected_with_what_to_shorten(
+    agent: Agent, part: str, text: str
+) -> None:
+    error = await agent.refused(
+        "request_human", **TASK | {part: text, "token": await agent.token()}
+    )
+
+    assert re.search(f"^{part}$", error, re.MULTILINE)
+
+
+async def test_agents_see_the_limits_in_the_tool_schema(agent: Agent) -> None:
+    [tool] = [
+        tool for tool in (await agent.client.list_tools()).tools if tool.name == "request_human"
+    ]
+    properties = tool.input_schema["properties"]
+
+    assert properties["title"]["maxLength"] == 80
+    assert "3 steps" in properties["steps"]["description"]
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"fields": [{"name": "ok", "label": "OK?", "kind": "yes_no"}] * 2},
+        {
+            "fields": [
+                {"name": "region", "label": "Region", "kind": "text", "options": ["eu", "us"]}
+            ]
+        },
+        {"fields": [{"name": "region", "label": "Region", "kind": "choice"}]},
+        {"fields": [], "needed": None},
+    ],
+)
+async def test_unclear_form_is_rejected(agent: Agent, form: dict[str, Any]) -> None:
+    token = await agent.token()
+    assert "fields" in await agent.refused("request_human", **TASK | form | {"token": token})
+
+
+async def test_commands_do_not_count_towards_the_step_limit(agent: Agent) -> None:
+    steps = "Run:\n```\n" + "x" * 400 + "\n```"
+
+    assert (await agent("get_human_task", task_id=await agent.request(steps=steps)))["status"] == (
+        "pending"
+    )
+
+
+async def test_text_inside_a_longer_fence_does_not_count_towards_the_step_limit(
+    agent: Agent,
+) -> None:
+    steps = "Post:\n````\n```\n" + "x" * 400 + "\n```\n- one\n- two\n- three\n- four\n````"
+
+    assert (await agent("get_human_task", task_id=await agent.request(steps=steps)))["status"] == (
+        "pending"
+    )
+
+
+async def test_agent_can_cancel_a_pending_task(store: Store, agent: Agent) -> None:
+    store.save_capability("Read dashboards", can=True)
+    task_id = await agent.request(capability="read-dashboards")
+
+    assert (await agent("get_human_task", task_id=task_id))["status"] == "pending"
+    assert (await agent("cancel_human_task", task_id=task_id))["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("kind", ["cannot", "too_much_effort"])
+async def test_declined_task_tells_the_agent_not_to_ask_again(
+    store: Store, agent: Agent, kind: DeclineKind
+) -> None:
+    task_id = await agent.request()
+    store.decline(task_id, kind, "")
+
+    content = (await agent.call("get_human_task", task_id=task_id)).content
+    texts = [block.text for block in content if isinstance(block, TextContent)]
+
+    assert texts[-1] == DECLINED[kind]
+
+
+async def test_reply_to_an_unknown_task_says_it_does_not_exist(agent: Agent) -> None:
+    assert "No task" in await agent.refused("reply_to_human", task_id="unknown", text="Ireland")
+
+
+async def test_wait_returns_at_once_when_the_task_is_finished(agent: Agent, clock: Clock) -> None:
+    task_id = await agent.request()
+    await agent("cancel_human_task", task_id=task_id)
+
+    assert (await agent("wait_for_human", task_id=task_id))["status"] == "cancelled"
+    assert clock.now == 0
+
+
+async def test_wait_gives_up_while_the_human_is_still_working(agent: Agent, clock: Clock) -> None:
+    task_id = await agent.request()
+    waited: list[float] = []
+
+    async def report(progress: float, total: float | None, message: str | None) -> None:
+        waited.append(progress)
+
+    result = await agent.client.call_tool(
+        "wait_for_human", {"task_id": task_id}, progress_callback=report
+    )
+
+    assert (result.structured_content or {})["status"] == "pending"
+    assert clock.now == 45
+    assert waited == [15, 30]
+
+
+async def test_wait_returns_when_the_task_expires(agent: Agent, clock: Clock) -> None:
+    task_id = await agent.request(ttl_hours=0.005)
+
+    assert (await agent("wait_for_human", task_id=task_id))["status"] == "expired"
+    assert clock.now == 18
+
+
+async def test_human_is_notified_with_the_task_link(store: Store) -> None:
+    commands: list[list[str]] = []
+    notify = command_notifier(
+        lambda: Config(notify_command=["notify-send", "Task: {title}", "{url}"]),
+        run=commands.append,
+    )
+
+    async with connect(HumanTools(store, Config(), notify)) as agent:
+        receipt = await agent("request_human", **TASK | {"token": await agent.token()})
+
+    assert receipt["inbox_url"] == f"{INBOX_URL}#{receipt['id']}"
+    assert commands == [["notify-send", "Task: Read the error rate", receipt["inbox_url"]]]
+
+
+async def test_notify_command_is_read_from_the_config_for_each_task(store: Store) -> None:
+    configs = iter([Config(), Config(notify_command=["notify-send", "{title}"])])
+    commands: list[list[str]] = []
+    notify = command_notifier(lambda: next(configs), run=commands.append)
+
+    async with connect(HumanTools(store, Config(), notify)) as agent:
+        token = await agent.token()
+        await agent("request_human", **TASK | {"token": token})
+        await agent("request_human", **TASK | {"token": token})
+
+    assert commands == [["notify-send", "Read the error rate"]]
+
+
+async def test_every_tool_tells_agents_when_to_hand_work_to_the_human(tools: HumanTools) -> None:
+    server = create_server(tools)
+    assert server.instructions
+    rule = server.instructions.splitlines()[0]
+
+    assert "request_human" in rule
+    assert all((tool.description or "").startswith(rule) for tool in await server.list_tools())
+
+
+OLDER_TASKS = """CREATE TABLE tasks (
+    id TEXT PRIMARY KEY, human TEXT NOT NULL, title TEXT NOT NULL, steps TEXT NOT NULL,
+    needed TEXT NOT NULL, why TEXT, urgency TEXT NOT NULL, agent TEXT, cwd TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'done')), decline_kind TEXT,
+    result_text TEXT, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+    expires_at REAL NOT NULL, last_waited_at REAL
+)"""
+
+
+async def test_store_upgrades_a_database_from_an_older_version(
+    tmp_path: Path, clock: Clock
+) -> None:
+    older = sqlite3.connect(tmp_path / "human.db")
+    older.execute(OLDER_TASKS)
+    older.execute(
+        "INSERT INTO tasks VALUES ('old', 'ada', 'Kept', '', 'x', NULL, 'blocking',"
+        " NULL, NULL, 'done', NULL, 'ok', 0, 0, 9e9, NULL)"
+    )
+    older.commit()
+    store = Store(tmp_path, human="ada", clock=clock, sleep=clock.sleep)
+
+    kept = store.task("old")
+    assert kept and kept.result_text == "ok"

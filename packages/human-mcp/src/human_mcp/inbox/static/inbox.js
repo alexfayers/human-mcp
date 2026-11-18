@@ -1,0 +1,62 @@
+const COPIED_MS = 1500;
+const seen = new Set();
+let firstLoad = true;
+let leaving;
+
+Idiomorph.defaults.callbacks.beforeNodeMorphed = (node) => !node.matches?.("input, textarea, select");
+
+function flash(button, label, outcome) {
+  button.textContent = label;
+  button.dataset.flash = outcome;
+  setTimeout(() => {
+    button.textContent = "Copy";
+    delete button.dataset.flash;
+  }, COPIED_MS);
+}
+
+document.addEventListener("click", (event) => {
+  const copy = event.target.closest(".copy");
+  if (!copy) return;
+  navigator.clipboard.writeText(copy.previousElementSibling.textContent).then(
+    () => flash(copy, "Copied", "ok"),
+    () => flash(copy, "Copy failed", "failed"),
+  );
+});
+
+document.addEventListener("change", ({ target }) => {
+  if (target.type !== "file") return;
+  const label = target.previousElementSibling;
+  label.textContent = [...target.files].map((file) => file.name).join(", ") || label.dataset.empty;
+});
+
+document.addEventListener("htmx:beforeRequest", ({ detail }) => {
+  const task = detail.elt.closest(".task");
+  leaving = task && { task, next: (task.nextElementSibling ?? task.previousElementSibling)?.id };
+});
+
+document.addEventListener("htmx:afterRequest", ({ detail }) => {
+  if (detail.successful && leaving?.next && !leaving.task.isConnected) location.replace(`#${leaving.next}`);
+  const error = detail.elt.closest(".task")?.querySelector(".error");
+  if (error) error.textContent = detail.successful ? "" : detail.xhr.responseText || "Not sent.";
+  if (detail.successful && detail.target.id === "inbox") detail.elt.closest("form")?.reset();
+});
+
+function announce() {
+  const tasks = [...document.querySelectorAll(".task")];
+  document.title = tasks.length ? `(${tasks.length}) Tasks` : "Tasks";
+  const notify = !firstLoad && window.Notification?.permission === "granted";
+  for (const { dataset } of tasks) {
+    if (seen.has(dataset.batch)) continue;
+    seen.add(dataset.batch);
+    if (notify) new Notification(dataset.alert, { tag: dataset.batch });
+  }
+  firstLoad = false;
+}
+
+document.addEventListener("htmx:afterSettle", announce);
+document.addEventListener("DOMContentLoaded", () => {
+  announce();
+  const enable = document.getElementById("enable-notifications");
+  enable.hidden = window.Notification?.permission !== "default";
+  enable.onclick = () => Notification.requestPermission().then(() => (enable.hidden = true));
+});

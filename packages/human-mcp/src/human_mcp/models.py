@@ -1,0 +1,221 @@
+import hashlib
+import re
+from typing import Annotated, Any, ClassVar, Literal
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    create_model,
+)
+
+WithHuman = Literal["pending"]
+OpenStatus = Literal[WithHuman, "needs_info"]
+Status = Literal[OpenStatus, "done", "failed", "declined", "cancelled", "expired"]
+Urgency = Literal["blocking", "whenever"]
+DeclineKind = Literal["cannot", "too_much_effort"]
+Author = Literal["human", "agent"]
+
+MAX_STEPS = 3
+MAX_STEP_CHARACTERS = 300
+FENCED = re.compile(
+    r"^ {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})[^`\n]*(?:\n|\Z)"
+    r"(?P<code>.*?)"
+    r"(?:^ {0,3}(?P=fence)(?P=mark)*[ \t]*(?:\n|\Z)|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+STEP = re.compile(r"^\s*(?:\d+[.)]|[-*])\s", re.MULTILINE)
+
+
+def words(max_length: int | None = None) -> StringConstraints:
+    return StringConstraints(strip_whitespace=True, min_length=1, max_length=max_length)
+
+
+def brief_steps(steps: str) -> str:
+    prose = FENCED.sub("", steps)
+    if len(prose) > MAX_STEP_CHARACTERS:
+        raise ValueError(
+            f"is {len(prose)} characters outside ``` fences."
+            f" Cut it to {MAX_STEP_CHARACTERS} or fewer."
+        )
+    if (count := len(STEP.findall(prose))) > MAX_STEPS:
+        raise ValueError(
+            f"has {count} steps. Use {MAX_STEPS} or fewer, and leave out obvious ones."
+        )
+    return steps
+
+
+def distinct[T](values: list[T]) -> list[T]:
+    if len(set(values)) < len(values):
+        raise ValueError("must all be different")
+    return values
+
+
+Words = Annotated[str, words()]
+Title = Annotated[str, words(80)]
+Note = Annotated[str, words(160)]
+Label = Annotated[str, words(60)]
+CapabilityName = Annotated[
+    str,
+    words(60),
+    Field(
+        description="The kind of work and its scope, never one instance:"
+        ' "Review PRs in owner/repo", not "Review PR 3".'
+    ),
+]
+Steps = Annotated[
+    str,
+    AfterValidator(brief_steps),
+    Field(
+        description=f"At most {MAX_STEPS} steps and {MAX_STEP_CHARACTERS} characters"
+        " outside ``` fences."
+    ),
+]
+FiniteNumber = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Question(Model):
+    name: Words
+    label: Label
+    optional: bool = False
+
+
+class YesNo(Question):
+    kind: Literal["yes_no"]
+    answer_type: ClassVar[Any] = bool
+    choices: ClassVar[list[tuple[str, str]]] = [("yes", "Yes"), ("no", "No")]
+
+
+class Choice(Question):
+    kind: Literal["choice"]
+    options: Annotated[list[Words], Field(min_length=2), AfterValidator(distinct)]
+
+    @property
+    def answer_type(self) -> Any:
+        return Literal[tuple(self.options)]
+
+    @property
+    def choices(self) -> list[tuple[str, str]]:
+        return [(option, option) for option in self.options]
+
+
+class Text(Question):
+    kind: Literal["text"]
+    answer_type: ClassVar[Any] = Words
+
+
+class LongText(Question):
+    kind: Literal["long_text"]
+    answer_type: ClassVar[Any] = Words
+
+
+class Number(Question):
+    kind: Literal["number"]
+    answer_type: ClassVar[Any] = int | FiniteNumber
+
+
+class File(Question):
+    kind: Literal["file"]
+    answer_type: ClassVar[Any] = Annotated[list[str], Field(min_length=1)]
+
+
+FormField = Annotated[YesNo | Choice | Text | LongText | Number | File, Field(discriminator="kind")]
+Answer = bool | int | float | str | list[str]
+
+
+def unique_names(fields: list[FormField]) -> list[FormField]:
+    if len({field.name for field in fields}) < len(fields):
+        raise ValueError("need different names")
+    return fields
+
+
+def comment_field(fields: list[FormField]) -> FormField | None:
+    return next((field for field in fields if isinstance(field, LongText) and field.optional), None)
+
+
+Form = Annotated[list[FormField], Field(max_length=6), AfterValidator(unique_names)]
+
+
+def answers_model(fields: list[FormField]) -> type[Model]:
+    answers: dict[str, Any] = {
+        field.name: (field.answer_type | None, None) if field.optional else (field.answer_type, ...)
+        for field in fields
+    }
+    return create_model("Answers", __base__=Model, **answers)
+
+
+class Capability(Model):
+    id: str
+    summary: str
+
+
+CAPABILITY_LIST = TypeAdapter(list[Capability])
+
+
+def list_token(capabilities: dict[str, Any]) -> str:
+    return hashlib.sha256(CAPABILITY_LIST.dump_json(capabilities["cannot"])).hexdigest()[:16]
+
+
+class Pending(Model):
+    id: str
+    title: str
+    status: OpenStatus
+
+
+class Capabilities(Model):
+    human: str
+    can: list[Capability]
+    cannot: list[Capability]
+    token: str = Field(default_factory=list_token)
+    pending: list[Pending] = []
+
+
+class TaskRequest(Model):
+    capability: str
+    title: str
+    steps: str
+    needed: str
+    why: str | None
+    urgency: Urgency
+    agent: str | None
+    cwd: str | None
+    fields: list[FormField]
+
+
+class Message(Model):
+    author: Author
+    text: str
+
+
+class Task(Model):
+    id: str
+    title: str
+    status: Status
+    needs_agent: bool
+    decline_kind: DeclineKind | None = None
+    result_text: str | None = None
+    answers: dict[str, Answer] | None = None
+    messages: list[Message] = []
+    files: list[str] = []
+
+
+class InboxTask(TaskRequest, Task):
+    capability_saved: bool
+    age_seconds: float
+    agent_waiting: bool
+    open: bool
+    question_read: bool
+
+
+class Receipt(Model):
+    id: str
+    status: Status
+    needs_agent: bool
+    inbox_url: str

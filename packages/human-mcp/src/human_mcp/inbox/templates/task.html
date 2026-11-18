@@ -1,0 +1,75 @@
+{% set label, attention = task | state %}
+{% set comments = task.fields | comment_field %}
+{% set reason_hint = "Needed to fail or ask the agent" %}
+<article class="task" id="{{ task.id }}" data-alert="{{ task.title }}" data-batch="{{ task.id }}">
+  {% if queue.length > 1 %}
+  <nav>
+    {% if queue.previtem %}<a class="previous" href="#{{ queue.previtem.id }}" aria-label="Previous">‹</a>{% else %}<span class="previous">‹</span>{% endif %}
+    <span class="position">{{ queue.index }} of {{ queue.length }} open</span>
+    {% if queue.nextitem %}<a class="next" href="#{{ queue.nextitem.id }}" aria-label="Next">›</a>{% else %}<span class="next">›</span>{% endif %}
+    <ol class="titles">
+      {% for other in open %}
+      <li><a href="#{{ other.id }}"{% if other.id == task.id %} aria-current="true"{% endif %}>{{ other.title }}</a></li>
+      {% endfor %}
+    </ol>
+  </nav>
+  {% endif %}
+  <form hx-post="/tasks/{{ task.id }}" hx-target="#inbox" hx-encoding="multipart/form-data" novalidate>
+    <header>
+      <div class="meta">{{ [task.agent or "agent", task.cwd, task.age_seconds | age] | select | join(" · ") }}</div>
+      <div class="kind">{{ task.capability }}</div>
+      <h3>{{ task.title | linked }}</h3>
+      <div class="state{% if attention %} attention{% endif %}">{{ label }}</div>
+    </header>
+    <div class="body">
+      {% if task.why %}<p class="why">{{ task.why | linked }}</p>{% endif %}
+      {% if task.steps %}
+      <div class="steps">
+        {% for text, code in task.steps | steps %}
+        {% if code %}
+        <div class="code"><pre>{{ text }}</pre><button type="button" class="copy quiet">Copy</button></div>
+        {% else %}
+        <p>{{ text | linked }}</p>
+        {% endif %}
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if task.needed %}<p class="needed">{{ task.needed | linked }}</p>{% endif %}
+      {% if task.messages %}
+      <ul class="messages">
+        {% for message in task.messages %}<li class="{{ message.author }}">{{ message.text | linked }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if task.fields %}
+      <div class="fields">
+        {% for field in task.fields %}{% include "field.html" %}{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    <div class="answer">
+      {% if not comments %}
+      <label class="field">
+        {% if task.fields %}<span>Comments<small>optional</small></span>{% else %}<span>Your answer</span>{% endif %}
+        <textarea name="text" required{% if task.fields %} data-optional placeholder="{{ reason_hint }}"{% endif %}></textarea>
+      </label>
+      {% endif %}
+      <div class="secrets" id="secrets-{{ task.id }}"></div>
+      <div class="row">
+        <button class="primary" name="action" value="done">Done</button>
+        <button class="quiet" name="action" value="failed">Failed</button>
+        <button class="quiet" name="action" value="ask"{% if task.status == "needs_info" %} disabled{% endif %}>Ask the agent</button>
+        <div class="end">
+          <button class="quiet" name="action" value="cannot">Can't</button>
+          <button class="quiet" name="action" value="too_much_effort">Too much effort</button>
+        </div>
+      </div>
+      <div class="options">
+        <label class="attach quiet"><span data-empty="Attach files">Attach files</span><input type="file" name="files" multiple required></label>
+        {% if not task.capability_saved %}
+        <label class="remember quiet"><input type="checkbox" name="remember" checked>Remember for next time</label>
+        {% endif %}
+      </div>
+      <p class="error" role="alert"></p>
+    </div>
+  </form>
+</article>

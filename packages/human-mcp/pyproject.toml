@@ -1,0 +1,47 @@
+[project]
+name = "human-mcp"
+version = "0.1.0"
+description = "MCP server that lets agents hand tasks to a human"
+license = "MIT"
+requires-python = ">=3.12"
+dynamic = ["readme"]
+dependencies = [
+    "anyio",
+    "jinja2",
+    "markupsafe",
+    "mcp>=2.3,<3",
+    "pydantic>=2.11",
+    "python-multipart",
+    "sqlalchemy>=2.1.9",
+    "sse-starlette",
+    "starlette",
+    "uvicorn",
+]
+
+[project.scripts]
+human-mcp = "human_mcp.cli:main"
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata.hooks.custom]
+
+[tool.hatch.build.targets.sdist.force-include]
+"../../README.md" = "README.md"
+"../../LICENSE" = "LICENSE"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["test"]

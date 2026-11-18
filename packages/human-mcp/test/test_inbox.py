@@ -1,0 +1,424 @@
+import itertools
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import PNG, SCREENSHOT, Agent, Clock, connect
+from mcp.types import ImageContent
+from starlette.testclient import TestClient
+
+from human_mcp.config import Config
+from human_mcp.inbox.app import updates
+from human_mcp.store import AGENT_WAITING_SECONDS, Store
+from human_mcp.tools import HumanTools
+
+pytestmark = pytest.mark.anyio
+
+COMMENTS = {"name": "comments", "label": "Comments", "kind": "long_text", "optional": True}
+FORM = [
+    {"name": "loads", "label": "Does it load?", "kind": "yes_no"},
+    {"name": "region", "label": "Region", "kind": "choice", "options": ["eu", "us"]},
+    {"name": "count", "label": "Count", "kind": "number"},
+    {"name": "note", "label": "Note", "kind": "text", "optional": True},
+    {"name": "screenshot", "label": "Screenshot", "kind": "file", "optional": True},
+]
+
+
+def reply(client: TestClient, task_id: str, action: str, **form: Any) -> int:
+    files = form.pop("files", None)
+    response = client.post(f"/tasks/{task_id}", data={"action": action, **form}, files=files)
+    return response.status_code
+
+
+async def test_inbox_opens_at_its_plain_address(client: TestClient) -> None:
+    assert "Nothing to do." in client.get("/").text
+    assert reply(client, "any", "done", text="Done") == 409
+
+
+async def test_inbox_turns_away_other_hosts(client: TestClient) -> None:
+    assert client.get("/", headers={"Host": "evil.example"}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Origin": "https://evil.example"},
+    ],
+)
+async def test_other_websites_cannot_answer_tasks(
+    client: TestClient, agent: Agent, headers: dict[str, str]
+) -> None:
+    task_id = await agent.request()
+    forged = {"action": "done", "text": "Forged"}
+
+    assert client.post(f"/tasks/{task_id}", data=forged, headers=headers).status_code == 403
+    assert (
+        client.post("/capabilities", data={"summary": "Forged"}, headers=headers).status_code == 403
+    )
+    assert (await agent("get_human_task", task_id=task_id))["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Sec-Fetch-Site": "same-origin", "Origin": "https://inbox.tunnel.example"},
+        {"Origin": "http://localhost:8765"},
+    ],
+)
+async def test_the_inbox_page_and_tunnels_to_it_can_answer_tasks(
+    client: TestClient, agent: Agent, headers: dict[str, str]
+) -> None:
+    task_id = await agent.request()
+    answer = {"action": "done", "text": "Done"}
+
+    assert client.post(f"/tasks/{task_id}", data=answer, headers=headers).status_code == 200
+
+
+async def test_agent_gets_the_result_the_human_submits(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+    assert "Read the error rate" in client.get("/").text
+
+    reply(client, task_id, "done", text="2% errors")
+
+    result = await agent("wait_for_human", task_id=task_id)
+    assert (result["status"], result["result_text"]) == ("done", "2% errors")
+    assert "Nothing to do." in client.get("/").text
+
+
+async def test_inbox_escapes_what_agents_write(client: TestClient, agent: Agent) -> None:
+    await agent.request(title="<script>alert(1)</script>")
+
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in client.get("/").text
+
+
+async def test_commands_in_steps_get_a_copy_button(client: TestClient, agent: Agent) -> None:
+    await agent.request(steps="Run:\n```sh\nmake check\n```")
+
+    assert '<pre>make check</pre><button type="button" class="copy quiet">' in client.get("/").text
+
+
+NESTED_REPLY = (
+    "Post this reply:\n"
+    "````markdown\n"
+    "The `build` step failed with:\n\n"
+    "```\nerror: missing file\n```\n\n"
+    "Can you rerun it?\n"
+    "````"
+)
+
+
+async def test_a_longer_fence_keeps_the_fences_inside_it(client: TestClient, agent: Agent) -> None:
+    await agent.request(steps=NESTED_REPLY)
+
+    page = client.get("/").text
+    assert "<p>Post this reply:</p>" in page
+    assert (
+        "<pre>The `build` step failed with:\n\n```\nerror: missing file\n```\n\n"
+        "Can you rerun it?</pre>"
+    ) in page
+
+
+async def test_human_remembers_a_new_capability_on_completion(
+    client: TestClient, agent: Agent
+) -> None:
+    task_id = await agent.request()
+
+    reply(client, task_id, "done", text="2% errors", remember="on")
+
+    [capability] = (await agent("list_human_capabilities"))["can"]
+    assert capability["summary"] == "Read dashboards for shop"
+    await agent.request(capability=capability["id"])
+    assert 'name="remember"' not in client.get("/").text
+
+
+async def test_agent_learns_the_task_was_too_much_effort(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+
+    reply(client, task_id, "too_much_effort", text="Query the logs instead")
+
+    result = await agent("wait_for_human", task_id=task_id)
+    assert (result["status"], result["decline_kind"]) == ("declined", "too_much_effort")
+
+
+async def test_human_edits_capabilities_by_hand(client: TestClient, agent: Agent) -> None:
+    client.post("/capabilities", data={"summary": "Touch a security key", "can": "yes"})
+    client.post("/capabilities", data={"summary": "Approve releases", "can": "no"})
+    inbox = client.delete("/capabilities/touch-a-security-key").text
+
+    capabilities = await agent("list_human_capabilities")
+    assert (capabilities["can"], [c["id"] for c in capabilities["cannot"]]) == (
+        [],
+        ["approve-releases"],
+    )
+    assert "Approve releases" in inbox and "Touch a security key" not in inbox
+
+
+async def test_human_and_agent_talk_before_the_task_is_done(
+    client: TestClient, agent: Agent
+) -> None:
+    task_id = await agent.request()
+
+    reply(client, task_id, "ask", text="Which region?")
+    asked = await agent("wait_for_human", task_id=task_id)
+    await agent("reply_to_human", task_id=task_id, text="Ireland")
+
+    page = client.get("/").text
+    assert asked["status"] == "needs_info"
+    assert '<li class="human">Which region?</li><li class="agent">Ireland</li>' in page
+    assert "The agent answered" in page
+
+
+async def test_inbox_shows_when_the_agent_has_read_the_question(
+    client: TestClient, agent: Agent
+) -> None:
+    task_id = await agent.request()
+    reply(client, task_id, "ask", text="Which region?")
+    unread = client.get("/").text
+
+    await agent("get_human_task", task_id=task_id)
+
+    assert "Waiting for the agent to read your question" in unread
+    assert "The agent has read your question" in client.get("/").text
+
+
+async def test_agent_sees_an_attached_screenshot(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+
+    reply(client, task_id, "done", text="See graph", files=[SCREENSHOT])
+
+    [_, image] = (await agent.call("wait_for_human", task_id=task_id)).content
+    assert isinstance(image, ImageContent) and image.mime_type == "image/png"
+
+
+async def test_agent_gets_a_path_to_a_large_attachment(client: TestClient, store: Store) -> None:
+    tools = HumanTools(store, Config(attachment_inline_max_bytes=8))
+    log = ("files", ("errors.log", b"a long error log", "text/plain"))
+
+    async with connect(tools) as agent:
+        task_id = await agent.request()
+        reply(client, task_id, "done", text="Attached", files=[log])
+        result = await agent.call("wait_for_human", task_id=task_id)
+
+    [path] = (result.structured_content or {})["files"]
+    assert (Path(path).read_bytes(), len(result.content)) == (b"a long error log", 1)
+
+
+async def test_files_with_the_same_name_are_all_kept(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+    logs = [("files", ("app.log", content, "text/plain")) for content in (b"first", b"second")]
+
+    reply(client, task_id, "done", text="Both", files=logs)
+
+    files = (await agent("get_human_task", task_id=task_id))["files"]
+    assert sorted(Path(path).read_bytes() for path in files) == [b"first", b"second"]
+
+
+@pytest.mark.parametrize("action", ["done", "failed", "ask"])
+async def test_human_cannot_send_an_empty_answer(
+    client: TestClient, agent: Agent, action: str
+) -> None:
+    assert reply(client, await agent.request(), action, text=" ") == 400
+
+
+async def test_human_can_finish_with_only_a_file_or_decline_without_words(
+    client: TestClient, agent: Agent
+) -> None:
+    done, declined = [await agent.request() for _ in range(2)]
+
+    assert reply(client, done, "done", files=[SCREENSHOT]) == 200
+    assert reply(client, declined, "cannot") == 200
+
+
+async def test_human_is_warned_before_sending_a_secret(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+    text = "Logged in with token=hunter2hunter2"
+
+    warning = client.post(f"/tasks/{task_id}", data={"action": "done", "text": text})
+    reply(client, task_id, "done", text=text, secrets="mask")
+
+    assert warning.headers["HX-Retarget"] == f"#secrets-{task_id}"
+    assert "<mark>token=hunter2hunter2</mark>" in warning.text
+    assert (await agent("get_human_task", task_id=task_id))["result_text"] == (
+        "Logged in with [masked]"
+    )
+
+
+async def test_inbox_asks_for_each_form_field(client: TestClient, agent: Agent) -> None:
+    await agent.request(fields=FORM)
+
+    page = client.get("/").text
+    assert '<input type="radio" name="field:loads" value="yes" required>' in page
+    assert '<input type="number" step="any" name="field:count" required>' in page
+    assert '<input type="text" name="field:note">' in page
+    assert "<span>Comments<small>optional</small></span>" in page
+    assert 'placeholder="Needed to fail or ask the agent"' in page
+
+
+async def test_agents_comment_field_takes_the_place_of_the_comment_box(
+    client: TestClient, agent: Agent
+) -> None:
+    await agent.request(fields=[COMMENTS])
+
+    page = client.get("/").text
+    assert page.count("<textarea") == 1
+    assert (
+        '<textarea name="text" required data-optional'
+        ' placeholder="Needed to fail or ask the agent">'
+    ) in page
+
+
+async def test_agent_gets_the_answers_to_its_form(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request(needed=None, fields=FORM)
+    answers = {"field:loads": "no", "field:region": "eu", "field:count": "42"}
+    screenshot = ("field:screenshot", ("page.png", PNG, "image/png"))
+
+    reply(client, task_id, "done", **answers, files=[screenshot])
+
+    result = await agent("get_human_task", task_id=task_id)
+    assert result["answers"] == {
+        "loads": False,
+        "region": "eu",
+        "count": 42,
+        "screenshot": result["files"],
+    }
+
+
+async def test_comment_field_holds_the_comment_or_the_reason_it_failed(
+    client: TestClient, agent: Agent
+) -> None:
+    form = [FORM[0], COMMENTS]
+    answered, failed = [await agent.request(needed=None, fields=form) for _ in range(2)]
+
+    reply(client, answered, "done", text="Looks fine", **{"field:loads": "yes"})
+    reply(client, failed, "failed", text="The page is down")
+
+    done = await agent("get_human_task", task_id=answered)
+    assert (done["answers"]["comments"], done["result_text"]) == ("Looks fine", "")
+    assert (await agent("get_human_task", task_id=failed))["result_text"] == "The page is down"
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"field:region": "eu", "field:count": "1"},
+        {"field:loads": "yes", "field:region": "asia", "field:count": "1"},
+        {"field:loads": "yes", "field:region": "eu", "field:count": "many"},
+    ],
+)
+async def test_form_needs_valid_answers_to_required_fields(
+    client: TestClient, agent: Agent, answers: dict[str, str]
+) -> None:
+    assert reply(client, await agent.request(fields=FORM), "done", **answers) == 400
+
+
+async def test_inbox_sends_a_fresh_copy_only_when_it_changes() -> None:
+    pages = iter(["one", "one", "two"])
+    pauses: list[None] = []
+
+    async def pause() -> None:
+        pauses.append(None)
+
+    stream = updates(lambda: next(pages), pause)
+
+    assert [await anext(stream), await anext(stream)] == ["one", "two"]
+    assert len(pauses) == 2
+
+
+async def test_inbox_streams_itself_to_the_page(client: TestClient, agent: Agent) -> None:
+    await agent.request()
+
+    with client.stream("GET", "/events") as events:
+        event = list(itertools.takewhile(bool, events.iter_lines()))
+
+    assert events.headers["X-Accel-Buffering"] == "no"
+    assert event[0] == "event: inbox"
+    assert "Read the error rate" in "".join(event)
+
+
+async def test_inbox_shows_tasks_one_at_a_time_oldest_first(
+    client: TestClient, agent: Agent, clock: Clock
+) -> None:
+    task_ids = []
+    for number in (1, 2, 3):
+        task_ids.append(await agent.request(title=f"Task {number}"))
+        clock.now += 1
+    first, second, third = task_ids
+
+    page = client.get("/").text
+
+    assert page.index(f'id="{first}"') < page.index(f'id="{second}"') < page.index(f'id="{third}"')
+    assert "2 of 3" in page
+    assert f'<a class="previous" href="#{first}"' in page
+    assert f'<a class="next" href="#{third}"' in page
+
+
+async def test_inbox_queues_tasks_of_the_same_capability_together(
+    client: TestClient, agent: Agent, clock: Clock
+) -> None:
+    reviews = "Review PRs in example/shop"
+    task_ids = []
+    for capability in (reviews, "Read dashboards", reviews):
+        task_ids.append(await agent.request(capability=capability))
+        clock.now += 1
+    review, dashboard, second_review = task_ids
+
+    page = client.get("/").text
+
+    order = [page.index(f'id="{task_id}"') for task_id in (review, second_review, dashboard)]
+    assert order == sorted(order)
+    assert f'<div class="kind">{reviews}</div>' in page
+
+
+async def test_a_lone_task_has_no_queue_to_step_through(client: TestClient, agent: Agent) -> None:
+    await agent.request()
+
+    assert "1 of 1" not in client.get("/").text
+
+
+async def test_recent_tasks_and_capabilities_open_from_small_links(
+    client: TestClient, agent: Agent
+) -> None:
+    page = client.get("/").text
+
+    assert 'href="#recent"' in page and 'id="recent"' in page
+    assert 'href="#capabilities"' in page and 'id="capabilities"' in page
+
+
+async def test_links_in_task_text_open_in_a_new_tab(client: TestClient, agent: Agent) -> None:
+    await agent.request(
+        why="See https://example.test/a?b=1&c=2.",
+        steps="Run:\n```\ncurl https://example.test/raw\n```",
+    )
+
+    page = client.get("/").text
+
+    assert (
+        '<a href="https://example.test/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">'
+        "https://example.test/a?b=1&amp;c=2</a>." in page
+    )
+    assert "<pre>curl https://example.test/raw</pre>" in page
+
+
+async def test_only_web_links_are_linked_and_the_rest_stays_escaped(
+    client: TestClient, agent: Agent
+) -> None:
+    await agent.request(why='javascript:alert(1) <b>https://example.test/"onmouseover=x</b>')
+
+    page = client.get("/").text
+
+    assert 'href="javascript' not in page
+    assert "&lt;b&gt;" in page
+    assert '<a href="https://example.test/"' in page
+
+
+async def test_inbox_keeps_tasks_no_agent_is_waiting_on(
+    client: TestClient, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    clock.now += AGENT_WAITING_SECONDS + 1
+
+    page = client.get("/").text
+
+    assert f'<article class="task" id="{task_id}"' in page

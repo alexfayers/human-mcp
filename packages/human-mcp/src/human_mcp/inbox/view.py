@@ -1,0 +1,121 @@
+import re
+from functools import partial
+from typing import Any
+
+from jinja2 import Environment, PackageLoader, select_autoescape
+from markupsafe import Markup, escape
+
+from human_mcp.models import FENCED, Answer, InboxTask, Task, comment_field
+
+MASK = "[masked]"
+SEGMENTED_MAX_OPTIONS = 4
+SEGMENTED_MAX_LABEL = 16
+SECRETS = re.compile(
+    "|".join(
+        [
+            r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+            r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
+            r"(?i:\bbearer\s+[\w.~+/-]+=*)",
+            r"\beyJ[\w-]+\.[\w-]+\.[\w-]+",
+            r"(?i:\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S+)",
+            r"(?=[A-Za-z0-9+/]*\d)(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*[A-Z])"
+            r"[A-Za-z0-9+/]{40,}={0,2}",
+        ]
+    )
+)
+
+URL = re.compile(r"https?://[^\s<>\"'`]*[^\s<>\"'`.,;:!?)\]]")
+LINK = Markup('<a href="{0}" target="_blank" rel="noopener noreferrer">{0}</a>')
+
+Part = tuple[str, bool]
+
+
+def steps(text: str) -> list[Part]:
+    return [
+        (part.removesuffix("\n"), True) if code else (part.strip(), False)
+        for part, code in matched_parts(FENCED, text, "code")
+        if part.strip()
+    ]
+
+
+def matched_parts(pattern: re.Pattern[str], text: str, group: int | str = 0) -> list[Part]:
+    parts: list[Part] = []
+    end = 0
+    for match in pattern.finditer(text):
+        parts += [(text[end : match.start()], False), (match[group], True)]
+        end = match.end()
+    return [part for part in [*parts, (text[end:], False)] if part[0]]
+
+
+def linked(text: str) -> Markup:
+    return Markup().join(
+        LINK.format(part) if url else escape(part) for part, url in matched_parts(URL, text)
+    )
+
+
+def masked(text: str) -> str:
+    return SECRETS.sub(MASK, text)
+
+
+def age(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    if minutes < 1:
+        return "just now"
+    return f"{minutes} min ago" if minutes < 60 else f"{round(minutes / 60)} h ago"
+
+
+def state(task: InboxTask) -> Part:
+    if task.status == "needs_info":
+        if task.question_read:
+            return "The agent has read your question", True
+        return "Waiting for the agent to read your question", False
+    if task.messages and task.messages[-1].author == "agent":
+        return "The agent answered", True
+    return (
+        "The agent is waiting on this" if task.urgency == "blocking" else "When you have time"
+    ), False
+
+
+def shown(value: Answer) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return "" if isinstance(value, list) else str(value)
+
+
+def answer(task: Task) -> str:
+    values = [shown(value) for value in (task.answers or {}).values()]
+    files = ", ".join(path.rsplit("/", 1)[-1] for path in task.files)
+    return " · ".join(filter(None, [*values, task.result_text, files]))
+
+
+def outcome(task: InboxTask) -> str:
+    status = (task.decline_kind or task.status).replace("_", " ")
+    return " · ".join(filter(None, [status, answer(task)]))
+
+
+def segmented(choices: list[tuple[str, str]]) -> bool:
+    return len(choices) <= SEGMENTED_MAX_OPTIONS and all(
+        len(label) <= SEGMENTED_MAX_LABEL for _, label in choices
+    )
+
+
+templates = Environment(
+    loader=PackageLoader("human_mcp.inbox"),
+    autoescape=select_autoescape(),
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+templates.filters |= {
+    "steps": steps,
+    "secret_parts": partial(matched_parts, SECRETS),
+    "linked": linked,
+    "comment_field": comment_field,
+    "age": age,
+    "state": state,
+    "outcome": outcome,
+    "segmented": segmented,
+}
+
+
+def render(template: str, **context: Any) -> str:
+    return templates.get_template(template).render(context)

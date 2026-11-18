@@ -1,0 +1,235 @@
+import inspect
+import mimetypes
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Annotated, NoReturn
+
+from mcp.server.mcpserver import Context, Image, MCPServer, Resolve
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import CallToolResult, ImageContent, TextContent
+
+from human_mcp.config import Config
+from human_mcp.models import (
+    Capabilities,
+    Capability,
+    CapabilityName,
+    Form,
+    Note,
+    Receipt,
+    Steps,
+    Task,
+    TaskRequest,
+    Title,
+    Urgency,
+)
+from human_mcp.report import guidance
+from human_mcp.store import Store, capability_id
+
+PROGRESS_SECONDS = 15
+
+WHEN_TO_USE = (
+    "When you need something you can't do yourself, like a command or query you lack"
+    " access to, an approval, a UI check or a login refresh, ask the human with"
+    " request_human, never in chat."
+)
+Progress = Callable[[float, float], Awaitable[None]]
+Notify = Callable[[str, str], None]
+TaskResult = Annotated[CallToolResult, Task]
+
+
+def client_name(ctx: Context) -> str | None:
+    params = ctx.session.client_params
+    return None if params is None else params.client_info.name
+
+
+def progress_reporter(ctx: Context) -> Progress:
+    return ctx.report_progress
+
+
+class HumanTools:
+    def __init__(
+        self,
+        store: Store,
+        config: Config,
+        notify: Notify | None = None,
+    ) -> None:
+        self._store = store
+        self._config = config
+        self._notify = notify
+
+    def list_human_capabilities(self, cwd: str | None = None) -> Capabilities:
+        """List what the human can and can't do, and your open tasks.
+
+        Pass your working directory as cwd. Reuse a capability that fits. Check pending
+        before you ask again.
+        """
+        return self._store.capabilities(cwd)
+
+    def request_human(
+        self,
+        capability: CapabilityName,
+        title: Title,
+        token: str | None = None,
+        steps: Steps = "",
+        needed: Note | None = None,
+        fields: Form | None = None,
+        why: Note | None = None,
+        urgency: Urgency = "blocking",
+        cwd: str | None = None,
+        ttl_hours: float | None = None,
+        agent: Annotated[str | None, Resolve(client_name)] = None,
+    ) -> Receipt:
+        """Give the human a task you can't do yourself.
+
+        Pick a capability from list_human_capabilities, or name a new one. Pass that call's
+        token and your cwd. Give the user the receipt's inbox_url, not its id.
+        Keep it short. The title says what to do. Add steps only if they are not obvious:
+        at most 3, with commands in ``` fences. Add why only if it is not obvious.
+        Ask for answers with fields: yes_no, choice (with options), text, long_text, number
+        or file. Mark a field optional if you can do without it. Use needed only for what
+        fields can't ask. Every task has a comment box, so don't add a comments field.
+        """
+        if not fields and not needed:
+            raise ToolError("Ask for answers with fields, or say what you need in needed.")
+        capabilities = self.list_human_capabilities(cwd)
+        saved = checked_capability(capability, token, capabilities)
+        request = TaskRequest(
+            capability=saved.summary if saved else capability,
+            title=title,
+            steps=steps,
+            needed=needed or "",
+            why=why,
+            urgency=urgency,
+            agent=agent,
+            cwd=cwd,
+            fields=fields or [],
+        )
+        ttl = self._config.default_ttl_hours if ttl_hours is None else ttl_hours
+        task_id = self._store.request(request, ttl)
+        task = found(task_id, self._store.task(task_id))
+        task_url = f"{self._config.inbox_url}#{task_id}"
+        if self._notify:
+            self._notify(title, task_url)
+        return Receipt(
+            id=task_id, status=task.status, needs_agent=task.needs_agent, inbox_url=task_url
+        )
+
+    def get_human_task(self, task_id: str) -> TaskResult:
+        """Read a task's status and result without waiting."""
+        return self._result(found(task_id, self._store.task(task_id)))
+
+    async def wait_for_human(
+        self,
+        task_id: str,
+        report_progress: Annotated[Progress | None, Resolve(progress_reporter)] = None,
+    ) -> TaskResult:
+        """Wait a while for the human to finish a task. Call again while it is pending.
+
+        If the human asks a question (status needs_info), answer with reply_to_human.
+        """
+        waited = 0.0
+        while True:
+            part = min(PROGRESS_SECONDS, self._config.wait_seconds - waited)
+            task = found(task_id, await self._store.wait_until_needs_agent(task_id, part))
+            waited += part
+            if task.needs_agent or waited >= self._config.wait_seconds:
+                return self._result(task)
+            if report_progress:
+                await report_progress(waited, self._config.wait_seconds)
+
+    def reply_to_human(self, task_id: str, text: str) -> TaskResult:
+        """Answer the human's question on a task, in a sentence or two.
+
+        Don't repeat the steps. If they ask you to change a draft, cancel the task and file
+        a new one.
+        """
+        found(task_id, self._store.task(task_id))
+        if not self._store.reply(task_id, text):
+            raise ToolError(f"Task {task_id!r} has no question to answer.")
+        return self.get_human_task(task_id)
+
+    def cancel_human_task(self, task_id: str) -> TaskResult:
+        """Withdraw a task."""
+        self._store.cancel(task_id)
+        return self.get_human_task(task_id)
+
+    def _result(self, task: Task) -> CallToolResult:
+        self._store.mark_read(task.id)
+        attachments = [
+            content
+            for path in task.files
+            if (content := inline(Path(path), self._config.attachment_inline_max_bytes))
+        ]
+        return CallToolResult(
+            content=[
+                TextContent(type="text", text=task.model_dump_json()),
+                *attachments,
+                *(TextContent(type="text", text=text) for text in guidance(task)),
+            ],
+            structured_content=task.model_dump(mode="json"),
+        )
+
+
+def checked_capability(
+    name: str, token: str | None, capabilities: Capabilities
+) -> Capability | None:
+    if token != capabilities.token:
+        rejected("Missing or stale token. Use the new one below.", capabilities)
+    key = capability_id(name)
+    saved = capabilities.can + capabilities.cannot
+    capability = next((each for each in saved if each.id == key), None)
+    if capability in capabilities.cannot:
+        rejected(f"The human cannot do {name!r}.", capabilities)
+    return capability
+
+
+def rejected(problem: str, capabilities: Capabilities) -> NoReturn:
+    raise ToolError(f"{problem} Capabilities: {capabilities.model_dump_json()}")
+
+
+def found(task_id: str, task: Task | None) -> Task:
+    if task is None:
+        raise ToolError(f"No task {task_id!r}.")
+    return task
+
+
+def inline(path: Path, max_bytes: int) -> TextContent | ImageContent | None:
+    if path.stat().st_size > max_bytes:
+        return None
+    mime_type, _ = mimetypes.guess_type(path)
+    if mime_type and mime_type.startswith("image/"):
+        return Image(path=path).to_image_content()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
+    return None if "\0" in text else TextContent(type="text", text=f"{path.name}:\n{text}")
+
+
+def instructions() -> str:
+    return (
+        f"{WHEN_TO_USE}\n\n"
+        "First call list_human_capabilities with your cwd. Don't ask again for anything in"
+        " its pending list, and pass its token to request_human. Keep tasks short."
+        " Give exact URLs, accounts, filters and time ranges."
+        " Prefer console steps unless a script saves several."
+        " Use fields for answers."
+        " Then call wait_for_human until the task is no longer pending,"
+        " unless you have other work."
+        " A declined task says what to do next."
+        " A failed task's result_text may hold the human's own version."
+    )
+
+
+def create_server(tools: HumanTools) -> MCPServer:
+    server = MCPServer("human", instructions=instructions())
+    for tool in (
+        tools.list_human_capabilities,
+        tools.request_human,
+        tools.get_human_task,
+        tools.wait_for_human,
+        tools.reply_to_human,
+        tools.cancel_human_task,
+    ):
+        server.add_tool(tool, description=f"{WHEN_TO_USE}\n\n{inspect.getdoc(tool)}")
+    return server

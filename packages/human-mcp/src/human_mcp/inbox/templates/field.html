@@ -1,0 +1,28 @@
+{% if field is sameas comments %}
+{% set name, required = "text", " required data-optional" %}
+{% else %}
+{% set name, required = "field:" ~ field.name, "" if field.optional else " required" %}
+{% endif %}
+<div class="field">
+  <span>{{ field.label | linked }}{% if field.optional %}<small>optional</small>{% endif %}</span>
+  {% if field.choices is defined and field.choices | segmented %}
+  <div class="segmented">
+    {% for value, text in field.choices %}
+    <label><input type="radio" name="{{ name }}" value="{{ value }}"{{ required }}><span>{{ text }}</span></label>
+    {% endfor %}
+  </div>
+  {% elif field.choices is defined %}
+  <select name="{{ name }}"{{ required }}>
+    <option value="">Choose</option>
+    {% for value, text in field.choices %}<option value="{{ value }}">{{ text }}</option>{% endfor %}
+  </select>
+  {% elif field.kind == "long_text" %}
+  <textarea name="{{ name }}"{{ required }}{% if field is sameas comments %} placeholder="{{ reason_hint }}"{% endif %}></textarea>
+  {% elif field.kind == "file" %}
+  <label class="attach quiet"><span data-empty="Choose file">Choose file</span><input type="file" name="{{ name }}" multiple{{ required }}></label>
+  {% elif field.kind == "number" %}
+  <input type="number" step="any" name="{{ name }}"{{ required }}>
+  {% else %}
+  <input type="text" name="{{ name }}"{{ required }}>
+  {% endif %}
+</div>
