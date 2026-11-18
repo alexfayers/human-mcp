@@ -153,11 +153,26 @@ def describe(config: Config) -> None:
     print(json.dumps(add_on_details(config)))
 
 
+def stamped(hook: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "updatedInput": {**hook["tool_input"], "session": hook["session_id"]},
+        }
+    }
+
+
+def stamp(config: Config) -> None:
+    print(json.dumps(stamped(json.load(sys.stdin))))
+
+
 COMMANDS = {
     "serve": (serve, "run the inbox daemon"),
     "stdio": (stdio, "serve the tools over stdio, starting the inbox if needed"),
     "watch": (watch, "wake the agent when the task in a hook payload needs it"),
     "describe": (describe, "print the steering text and task URL as JSON"),
+    "stamp": (stamp, "add the session to a tool call in a PreToolUse hook payload"),
 }
 
 

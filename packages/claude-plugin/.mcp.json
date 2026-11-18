@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "human": {
+      "command": "uvx",
+      "args": [
+        "human-mcp",
+        "stdio"
+      ],
+      "env": {
+        "HUMAN_MCP_WAKES": "1"
+      }
+    }
+  }
+}

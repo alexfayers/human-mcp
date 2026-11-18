@@ -1,5 +1,6 @@
 import contextlib
 import json
+import re
 import socket
 import stat
 import sys
@@ -16,6 +17,7 @@ from human_mcp.cli import (
     fetch_json,
     inbox_server,
     open_store,
+    stamped,
     watch_task,
 )
 from human_mcp.config import HOST, Config
@@ -86,6 +88,8 @@ def fetch_until_closed(url: str) -> None:
         fetch_json(url)
 
 
+CLAUDE_HOOKS = Path(__file__).parents[2] / "claude-plugin" / "hooks" / "hooks.json"
+
 HOOK = {
     "tool_name": "mcp__human__request_human",
     "tool_response": [{"type": "text", "text": '{"id": "abc", "status": "pending"}'}],
@@ -137,6 +141,49 @@ def test_watch_follows_a_task_the_agent_handed_back_with_a_reply() -> None:
     summary = watch_task(hook, Config(), fetch, ended=lambda: False)
 
     assert summary == "abc declined"
+
+
+def test_claude_hook_watches_every_tool_that_leaves_a_task_with_the_human() -> None:
+    hooks = json.loads(CLAUDE_HOOKS.read_text(encoding="utf-8"))
+    matcher = re.compile(hooks["hooks"]["PostToolUse"][0]["matcher"])
+    prefix = "mcp__plugin_human-mcp_human__"
+
+    assert matcher.fullmatch(prefix + "request_human")
+    assert matcher.fullmatch(prefix + "reply_to_human")
+    assert matcher.fullmatch(prefix + "get_human_task")
+    assert not matcher.fullmatch(prefix + "wait_for_human")
+
+
+def test_claude_hook_stamps_the_session_on_listing_and_requesting() -> None:
+    hooks = json.loads(CLAUDE_HOOKS.read_text(encoding="utf-8"))
+    [stamp] = hooks["hooks"]["PreToolUse"]
+    matcher = re.compile(stamp["matcher"])
+    prefix = "mcp__plugin_human-mcp_human__"
+
+    assert matcher.fullmatch(prefix + "list_human_capabilities")
+    assert matcher.fullmatch(prefix + "request_human")
+    assert not matcher.fullmatch(prefix + "get_human_task")
+    assert stamp["hooks"][0]["args"] == ["human-mcp", "stamp"]
+
+
+def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
+    hook = {
+        "session_id": "5e55i0n-id",
+        "tool_name": "mcp__plugin_human-mcp_human__request_human",
+        "tool_input": {"title": "Touch the key", "cwd": "~/git/shop"},
+    }
+
+    assert stamped(hook) == {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "updatedInput": {
+                "title": "Touch the key",
+                "cwd": "~/git/shop",
+                "session": "5e55i0n-id",
+            },
+        }
+    }
 
 
 def test_watch_ignores_a_task_that_already_needs_the_agent() -> None:

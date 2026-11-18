@@ -1,0 +1,37 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*__(list_human_capabilities|request_human)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uvx",
+            "args": [
+              "human-mcp",
+              "stamp"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__.*__(request_human|reply_to_human|get_human_task)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uvx",
+            "args": [
+              "human-mcp",
+              "watch"
+            ],
+            "asyncRewake": true,
+            "timeout": 86400
+          }
+        ]
+      }
+    ]
+  }
+}

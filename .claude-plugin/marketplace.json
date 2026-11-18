@@ -1,0 +1,12 @@
+{
+  "name": "human-mcp",
+  "owner": { "name": "Alex Fayers" },
+  "plugins": [
+    {
+      "name": "human-mcp",
+      "source": "./packages/claude-plugin",
+      "description": "Hand tasks to a human and wake when they finish",
+      "author": { "name": "Alex Fayers" }
+    }
+  ]
+}
