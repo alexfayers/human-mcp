@@ -33,6 +33,11 @@ WHEN_TO_USE = (
     " access to, an approval, a UI check or a login refresh, ask the human with"
     " request_human, never in chat."
 )
+HOW_TO_WAIT = {
+    False: "Then call wait_for_human until the task is no longer pending,"
+    " unless you have other work.",
+    True: "Then end your turn. You are woken when the human answers. Don't call wait_for_human.",
+}
 Progress = Callable[[float, float], Awaitable[None]]
 Notify = Callable[[str, str], None]
 TaskResult = Annotated[CallToolResult, Task]
@@ -229,7 +234,7 @@ def inline(path: Path, max_bytes: int) -> TextContent | ImageContent | None:
     return None if "\0" in text else TextContent(type="text", text=f"{path.name}:\n{text}")
 
 
-def instructions() -> str:
+def instructions(wakes: bool) -> str:
     return (
         f"{WHEN_TO_USE}\n\n"
         "First call list_human_capabilities with your cwd. Don't ask again for anything in"
@@ -237,15 +242,14 @@ def instructions() -> str:
         " Give exact URLs, accounts, filters and time ranges."
         " Prefer console steps unless a script saves several."
         " Use fields for answers, items for similar tasks and after for a task that waits"
-        " on another. Then call wait_for_human until the task is no longer pending,"
-        " unless you have other work."
+        f" on another. {HOW_TO_WAIT[wakes]}"
         " A declined task says what to do next."
         " A failed task's result_text may hold the human's own version."
     )
 
 
-def create_server(tools: HumanTools) -> MCPServer:
-    server = MCPServer("human", instructions=instructions())
+def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:
+    server = MCPServer("human", instructions=instructions(wakes))
     for tool in (
         tools.list_human_capabilities,
         tools.request_human,

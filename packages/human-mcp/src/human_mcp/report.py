@@ -1,4 +1,4 @@
-from human_mcp.models import DeclineKind, Task
+from human_mcp.models import DeclineKind, Status, Task
 
 DECLINED: dict[DeclineKind, str] = {
     "cannot": "The human can't do this kind of task."
@@ -8,7 +8,24 @@ DECLINED: dict[DeclineKind, str] = {
     "too_much_effort": "This one task was too much effort."
     " Find another way, or ask for something simpler.",
 }
+FILES_INLINE = "get_human_task returns the attached files inline."
+NEXT_STEP: dict[Status, str] = {
+    "needs_info": "Answer the human's question with reply_to_human.",
+    "pending": "Call get_human_task to hear as the rest are answered.",
+}
 
 
 def guidance(task: Task) -> list[str]:
     return [DECLINED[kind] for kind in task.decline_kinds]
+
+
+def wake(task: Task) -> str:
+    """Tell an agent that is not waiting what the human did with its task."""
+    lines = [
+        f"Human task {task.id} is now {task.status}:",
+        task.model_dump_json(),
+        *guidance(task),
+        FILES_INLINE if task.files_in_tasks else "",
+        NEXT_STEP.get(task.status, ""),
+    ]
+    return "\n".join(filter(None, lines))

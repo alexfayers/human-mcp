@@ -342,6 +342,11 @@ class Store:
     def mark_read(self, task_id: str) -> None:
         self._update(task_or_member(task_id), agent_read_at=self._clock())
 
+    def unread(self, task_id: str) -> bool:
+        with self._sessions.begin() as session:
+            tasks = session.scalars(select(TaskRecord).where(task_or_member(task_id)))
+            return any(task.unread for task in tasks)
+
     async def wait_until_needs_agent(self, task_id: str, seconds: float) -> Task | None:
         now = self._clock()
         self._update(task_or_member(task_id), last_waited_at=now)

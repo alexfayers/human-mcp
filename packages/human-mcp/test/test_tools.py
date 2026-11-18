@@ -251,6 +251,14 @@ async def test_every_tool_tells_agents_when_to_hand_work_to_the_human(tools: Hum
     assert all((tool.description or "").startswith(rule) for tool in await server.list_tools())
 
 
+@pytest.mark.parametrize("wakes", [False, True])
+def test_agents_wait_unless_an_add_on_wakes_them(tools: HumanTools, wakes: bool) -> None:
+    instructions = create_server(tools, wakes=wakes).instructions or ""
+
+    assert ("Then end your turn" in instructions) is wakes
+    assert ("Then call wait_for_human" in instructions) is not wakes
+
+
 OLDER_TASKS = """CREATE TABLE tasks (
     id TEXT PRIMARY KEY, human TEXT NOT NULL, title TEXT NOT NULL, steps TEXT NOT NULL,
     needed TEXT NOT NULL, why TEXT, urgency TEXT NOT NULL, agent TEXT, cwd TEXT,

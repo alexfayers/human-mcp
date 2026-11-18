@@ -1,3 +1,4 @@
+import math
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Literal
 from urllib.parse import urlsplit
@@ -11,16 +12,18 @@ from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, PlainTextResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from human_mcp.inbox.view import SECRETS, masked, render
 from human_mcp.models import Answer, File, FormField, answers_model, comment_field
+from human_mcp.report import wake
 from human_mcp.store import Store, Upload
 
 FIELD_PREFIX = "field:"
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+MAX_AGENT_WAIT_SECONDS = 60
 UPDATE_SECONDS = 1
 PING_SECONDS = 15
 
@@ -100,6 +103,16 @@ def written(text: str) -> str:
     return text
 
 
+def wait_seconds(request: Request) -> float:
+    try:
+        seconds = float(request.query_params.get("wait", 0))
+        if not math.isfinite(seconds):
+            raise ValueError(seconds)
+    except ValueError as error:
+        raise HTTPException(400, "wait must be a number of seconds") from error
+    return min(max(seconds, 0), MAX_AGENT_WAIT_SECONDS)
+
+
 async def updates(render_inbox: Callable[[], str], pause: Pause) -> AsyncIterator[str]:
     shown = None
     while True:
@@ -169,6 +182,17 @@ def create_app(store: Store) -> Starlette:
         store.remove_capability(request.path_params["capability_id"])
         return HTMLResponse(render_inbox())
 
+    async def agent_task(request: Request) -> Response:
+        task = await store.wait_until_needs_agent(
+            request.path_params["task_id"], wait_seconds(request)
+        )
+        if task is None:
+            raise HTTPException(404)
+        known = task.needs_agent and not store.unread(task.id)
+        if task.needs_agent:
+            store.mark_read(task.id)
+        return JSONResponse(task.model_dump(mode="json") | {"wake": None if known else wake(task)})
+
     return Starlette(
         routes=[
             Route("/health", health),
@@ -177,6 +201,7 @@ def create_app(store: Store) -> Starlette:
             Route("/tasks/{task_id}", same_site_only(act), methods=["POST"]),
             Route("/capabilities", same_site_only(add_capability), methods=["POST"]),
             Route("/capabilities/{capability_id}", same_site_only(forget), methods=["DELETE"]),
+            Route("/api/agent/tasks/{task_id}", agent_task),
             Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)],

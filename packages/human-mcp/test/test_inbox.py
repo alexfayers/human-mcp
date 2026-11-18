@@ -215,6 +215,19 @@ async def test_files_with_the_same_name_are_all_kept(client: TestClient, agent: 
     assert sorted(Path(path).read_bytes() for path in files) == [b"first", b"second"]
 
 
+async def test_agent_route_waits_for_the_task(
+    client: TestClient, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    route = f"/api/agent/tasks/{task_id}"
+
+    waited = client.get(f"{route}?wait=600").json()
+    assert waited.pop("wake") and waited == await agent("get_human_task", task_id=task_id)
+    assert clock.now == 60
+    assert client.get("/api/agent/tasks/unknown").status_code == 404
+    assert client.get(f"{route}?wait=nan").status_code == 400
+
+
 @pytest.mark.parametrize("action", ["done", "failed", "ask"])
 async def test_human_cannot_send_an_empty_answer(
     client: TestClient, agent: Agent, action: str

@@ -1,12 +1,26 @@
+import contextlib
+import json
 import socket
 import stat
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from human_mcp.cli import ensure_inbox, open_store
+from human_mcp.cli import (
+    add_on_details,
+    agent_task_url,
+    ensure_inbox,
+    fetch_json,
+    inbox_server,
+    open_store,
+    watch_task,
+)
 from human_mcp.config import HOST, Config
+from human_mcp.models import TaskRequest
+from human_mcp.tools import instructions
 
 
 def unused_port() -> int:
@@ -33,3 +47,124 @@ def test_inbox_daemon_starts_when_it_is_not_running() -> None:
     ensure_inbox(Config(port=unused_port()), start=started.append)
 
     assert started == [[sys.executable, "-m", "human_mcp.cli", "serve"]]
+
+
+def test_inbox_daemon_stops_promptly_while_an_agent_waits_on_a_task(tmp_path: Path) -> None:
+    config = Config(port=unused_port(), data_dir=tmp_path)
+    store = open_store(config)
+    task_id = store.request(
+        TaskRequest(
+            capability="Log in to example.test",
+            title="Log in",
+            steps="",
+            needed="Done",
+            why=None,
+            urgency="blocking",
+            agent=None,
+            cwd=None,
+            fields=[],
+        ),
+        ttl_hours=1,
+    )
+    server = inbox_server(config)
+    running = threading.Thread(target=server.run)
+    running.start()
+    while not server.started:
+        time.sleep(0.01)
+    waiting = threading.Thread(target=fetch_until_closed, args=[agent_task_url(config, task_id)])
+    waiting.start()
+    time.sleep(0.2)
+
+    server.should_exit = True
+    running.join(timeout=5)
+
+    assert not running.is_alive()
+
+
+def fetch_until_closed(url: str) -> None:
+    with contextlib.suppress(OSError):
+        fetch_json(url)
+
+
+HOOK = {
+    "tool_name": "mcp__human__request_human",
+    "tool_response": [{"type": "text", "text": '{"id": "abc", "status": "pending"}'}],
+}
+
+
+def test_watch_waits_until_the_requested_task_needs_the_agent() -> None:
+    answers = iter([False, False, True])
+    fetched: list[str] = []
+
+    def fetch(url: str) -> dict[str, object]:
+        fetched.append(url)
+        return {"id": "abc", "needs_agent": next(answers), "wake": "Human task abc is now done:"}
+
+    summary = watch_task(HOOK, Config(), fetch, ended=lambda: False)
+
+    assert fetched == ["http://127.0.0.1:8765/api/agent/tasks/abc?wait=60"] * 3
+    assert summary == "Human task abc is now done:"
+
+
+def test_watch_ends_quietly_when_the_agent_already_knows() -> None:
+    def fetch(url: str) -> dict[str, object]:
+        return {"id": "abc", "needs_agent": True, "wake": None}
+
+    assert watch_task(HOOK, Config(), fetch, ended=lambda: False) is None
+
+
+def test_watch_keeps_waiting_while_the_inbox_daemon_restarts() -> None:
+    answers = iter([OSError("connection refused"), True])
+
+    def fetch(url: str) -> dict[str, object]:
+        if isinstance(answer := next(answers), OSError):
+            raise answer
+        return {"id": "abc", "needs_agent": answer, "wake": "Human task abc is now done:"}
+
+    summary = watch_task(HOOK, Config(), fetch, ended=lambda: False, pause=lambda: None)
+
+    assert summary == "Human task abc is now done:"
+
+
+def test_watch_follows_a_task_the_agent_handed_back_with_a_reply() -> None:
+    reply = {"id": "abc", "status": "pending", "needs_agent": False}
+    hook = {"tool_name": "mcp__human__reply_to_human", "tool_response": json.dumps(reply)}
+    answers = iter([False, True])
+
+    def fetch(url: str) -> dict[str, object]:
+        return {"id": "abc", "needs_agent": next(answers), "wake": "abc declined"}
+
+    summary = watch_task(hook, Config(), fetch, ended=lambda: False)
+
+    assert summary == "abc declined"
+
+
+def test_watch_ignores_a_task_that_already_needs_the_agent() -> None:
+    group = {
+        "id": "abc",
+        "status": "needs_info",
+        "needs_agent": True,
+        "tasks": [{"id": "def", "status": "pending", "needs_agent": False}],
+    }
+    hook = {"tool_name": "mcp__human__get_human_task", "tool_response": json.dumps(group)}
+
+    def fetch(url: str) -> dict[str, object]:
+        raise AssertionError(url)
+
+    assert watch_task(hook, Config(), fetch, ended=lambda: False) is None
+
+
+def test_watch_stops_quietly_once_the_session_has_ended() -> None:
+    def fetch(url: str) -> dict[str, object]:
+        return {"id": "abc", "status": "pending", "needs_agent": False}
+
+    assert watch_task(HOOK, Config(), fetch, ended=lambda: True) is None
+
+
+def test_add_ons_learn_the_steering_text_and_where_to_wait_for_tasks() -> None:
+    details = add_on_details(Config())
+
+    assert details == {
+        "instructions": instructions(wakes=True),
+        "task_url": "http://127.0.0.1:8765/api/agent/tasks/{id}?wait=60",
+    }

@@ -65,8 +65,8 @@ class Agent:
 
 
 @asynccontextmanager
-async def connect(tools: HumanTools) -> AsyncIterator[Agent]:
-    server = create_server(tools)
+async def connect(tools: HumanTools, wakes: bool = False) -> AsyncIterator[Agent]:
+    server = create_server(tools, wakes)
     client_info = Implementation(name="claude-code", version="1")
     async with Client(server, client_info=client_info) as client:
         yield Agent(client)
