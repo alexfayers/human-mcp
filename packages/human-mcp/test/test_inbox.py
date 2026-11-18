@@ -87,6 +87,21 @@ async def test_agent_gets_the_result_the_human_submits(client: TestClient, agent
     assert "Nothing to do." in client.get("/").text
 
 
+@pytest.mark.parametrize(
+    ("session", "shown"),
+    [
+        ({"session": "5e55i0n-id", "session_label": "Release handoff"}, "Release handoff"),
+        ({"session": "5e55i0n-id"}, "5e55i0"),
+    ],
+)
+async def test_inbox_shows_which_session_asked(
+    client: TestClient, agent: Agent, session: dict[str, str], shown: str
+) -> None:
+    await agent.request(cwd="~/git/shop", **session)
+
+    assert f"claude-code · {shown} · ~/git/shop" in client.get("/").text
+
+
 async def test_inbox_escapes_what_agents_write(client: TestClient, agent: Agent) -> None:
     await agent.request(title="<script>alert(1)</script>")
 

@@ -117,6 +117,8 @@ class TaskRecord(Record):
     urgency: Mapped[Urgency]
     agent: Mapped[str | None]
     cwd: Mapped[str | None]
+    session: Mapped[str | None]
+    session_label: Mapped[str | None]
     status: Mapped[Status]
     decline_kind: Mapped[DeclineKind | None]
     result_text: Mapped[str | None]
@@ -238,12 +240,12 @@ class Store:
         self._sessions = sessionmaker(engine, expire_on_commit=False)
         self._migrate()
 
-    def capabilities(self, cwd: str | None = None) -> Capabilities:
+    def capabilities(self, cwd: str | None = None, session: str | None = None) -> Capabilities:
         return Capabilities(
             human=self.human,
             can=self._capabilities(can=True),
             cannot=self._capabilities(can=False),
-            pending=self._pending(cwd),
+            pending=self._pending(cwd, session),
         )
 
     def save_capability(self, summary: str, *, can: bool) -> None:
@@ -456,7 +458,7 @@ class Store:
             )
             return [Capability.model_validate(each, from_attributes=True) for each in capabilities]
 
-    def _pending(self, cwd: str | None) -> list[Pending]:
+    def _pending(self, cwd: str | None, session_id: str | None) -> list[Pending]:
         task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
         query = (
             select(
@@ -471,6 +473,8 @@ class Store:
             .group_by(task_or_group)
             .order_by(func.min(TaskRecord.created_at), func.min(TaskRecord.number))
         )
+        if session_id is not None:
+            query = query.where(TaskRecord.session == session_id)
         with self._sessions.begin() as session:
             self._settle(session)
             return [Pending.model_validate(row._asdict()) for row in session.execute(query)]

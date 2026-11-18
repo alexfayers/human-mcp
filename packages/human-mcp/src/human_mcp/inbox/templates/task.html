@@ -16,7 +16,7 @@
   {% endif %}
   <form hx-post="/tasks/{{ task.id }}" hx-target="#inbox" hx-encoding="multipart/form-data" novalidate>
     <header>
-      <div class="meta">{{ [task.agent or "agent", task.cwd, task.age_seconds | age] | select | join(" · ") }}</div>
+      <div class="meta">{{ [task.agent or "agent", task.session_name, task.cwd, task.age_seconds | age] | select | join(" · ") }}</div>
       <div class="kind">{{ task.capability }}{% if task.group_title %} · {{ task.group_title }} · {{ task.group_position }} of {{ task.group_size }}{% endif %}</div>
       <h3>{{ task.title | linked }}</h3>
       <div class="state{% if attention %} attention{% endif %}">{{ label }}</div>

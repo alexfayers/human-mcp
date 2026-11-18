@@ -45,6 +45,19 @@ async def test_list_shows_open_tasks_filed_from_the_same_directory(
     assert unscoped["title"] == "Filed without a directory"
 
 
+async def test_list_shows_a_session_only_its_own_open_tasks(agent: Agent) -> None:
+    mine = await agent.request(cwd="~/git/shop", session="session-a")
+    theirs = await agent.request(cwd="~/git/shop", session="session-b")
+
+    def pending(capabilities: dict[str, Any]) -> list[str]:
+        return [task["id"] for task in capabilities["pending"]]
+
+    own = await agent("list_human_capabilities", cwd="~/git/shop", session="session-a")
+    everyone = await agent("list_human_capabilities", cwd="~/git/shop")
+    assert pending(own) == [mine]
+    assert pending(everyone) == [mine, theirs]
+
+
 @pytest.mark.parametrize("capability", ["touch-key", "Touch  KEY"])
 async def test_request_the_human_cannot_do_is_rejected_with_the_list(
     store: Store, agent: Agent, capability: str

@@ -22,6 +22,7 @@ Author = Literal["human", "agent"]
 MAX_STEPS = 3
 MAX_ITEMS = 10
 MAX_STEP_CHARACTERS = 300
+SESSION_ID_SHOWN = 6
 FENCED = re.compile(
     r"^ {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})[^`\n]*(?:\n|\Z)"
     r"(?P<code>.*?)"
@@ -76,6 +77,8 @@ Steps = Annotated[
     ),
 ]
 FiniteNumber = Annotated[float, Field(allow_inf_nan=False)]
+SetByAddOn = Field(description="Set by the human-mcp add-on. Leave it out.")
+Session = Annotated[str | None, SetByAddOn]
 
 
 class Model(BaseModel):
@@ -197,6 +200,12 @@ class TaskRequest(Model):
     cwd: str | None
     fields: list[FormField]
     after: str | None = None
+    session: str | None = None
+    session_label: str | None = None
+
+    @property
+    def session_name(self) -> str | None:
+        return self.session_label or (self.session and self.session[:SESSION_ID_SHOWN])
 
 
 class Message(Model):

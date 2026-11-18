@@ -17,6 +17,7 @@ from human_mcp.models import (
     Items,
     Note,
     Receipt,
+    Session,
     Steps,
     Task,
     TaskRequest,
@@ -63,13 +64,15 @@ class HumanTools:
         self._config = config
         self._notify = notify
 
-    def list_human_capabilities(self, cwd: str | None = None) -> Capabilities:
+    def list_human_capabilities(
+        self, cwd: str | None = None, session: Session = None
+    ) -> Capabilities:
         """List what the human can and can't do, and your open tasks.
 
         Pass your working directory as cwd. Reuse a capability that fits. Check pending
         before you ask again.
         """
-        return self._store.capabilities(cwd)
+        return self._store.capabilities(cwd, session)
 
     def request_human(
         self,
@@ -86,6 +89,8 @@ class HumanTools:
         cwd: str | None = None,
         after: str | None = None,
         ttl_hours: float | None = None,
+        session: Session = None,
+        session_label: Session = None,
         agent: Annotated[str | None, Resolve(client_name)] = None,
     ) -> Receipt:
         """Give the human a task you can't do yourself.
@@ -109,7 +114,7 @@ class HumanTools:
             raise ToolError("Ask for answers with fields, or say what you need in needed.")
         if after:
             found(after, self._store.task(after))
-        capabilities = self.list_human_capabilities(cwd)
+        capabilities = self.list_human_capabilities(cwd, session)
         saved = checked_capability(capability, token, capabilities)
         request = TaskRequest(
             capability=saved.summary if saved else capability,
@@ -122,6 +127,8 @@ class HumanTools:
             cwd=cwd,
             fields=fields or [],
             after=after,
+            session=session,
+            session_label=session_label,
         )
         ttl = self._config.default_ttl_hours if ttl_hours is None else ttl_hours
         if items:
