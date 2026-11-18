@@ -14,6 +14,7 @@ from human_mcp.models import (
     Capability,
     CapabilityName,
     Form,
+    Items,
     Note,
     Receipt,
     Steps,
@@ -73,6 +74,8 @@ class HumanTools:
         steps: Steps = "",
         needed: Note | None = None,
         fields: Form | None = None,
+        items: Items | None = None,
+        as_answered: bool = False,
         why: Note | None = None,
         urgency: Urgency = "blocking",
         cwd: str | None = None,
@@ -88,6 +91,10 @@ class HumanTools:
         Ask for answers with fields: yes_no, choice (with options), text, long_text, number
         or file. Mark a field optional if you can do without it. Use needed only for what
         fields can't ask. Every task has a comment box, so don't add a comments field.
+        For several similar tasks, such as reviews, pass items, each with its own title and
+        steps. The title names the group and shows on each task. why, needed and fields
+        apply to all of them. You hear back once all are answered, or after each answer with
+        as_answered.
         """
         if not fields and not needed:
             raise ToolError("Ask for answers with fields, or say what you need in needed.")
@@ -105,10 +112,19 @@ class HumanTools:
             fields=fields or [],
         )
         ttl = self._config.default_ttl_hours if ttl_hours is None else ttl_hours
-        task_id = self._store.request(request, ttl)
+        if items:
+            requests = [
+                request.model_copy(update={"title": item.title, "steps": item.steps or steps})
+                for item in items
+            ]
+            task_id, [first_task_id, *_] = self._store.request_group(
+                title, requests, ttl, as_answered=as_answered
+            )
+        else:
+            task_id = first_task_id = self._store.request(request, ttl)
         task = found(task_id, self._store.task(task_id))
-        task_url = f"{self._config.inbox_url}#{task_id}"
-        if self._notify:
+        task_url = f"{self._config.inbox_url}#{first_task_id}"
+        if self._notify and task.status == "pending":
             self._notify(title, task_url)
         return Receipt(
             id=task_id, status=task.status, needs_agent=task.needs_agent, inbox_url=task_url
@@ -141,15 +157,15 @@ class HumanTools:
         """Answer the human's question on a task, in a sentence or two.
 
         Don't repeat the steps. If they ask you to change a draft, cancel the task and file
-        a new one.
+        a new one. Returns the group if the task is in one.
         """
-        found(task_id, self._store.task(task_id))
+        task = found(task_id, self._store.task(task_id))
         if not self._store.reply(task_id, text):
             raise ToolError(f"Task {task_id!r} has no question to answer.")
-        return self.get_human_task(task_id)
+        return self.get_human_task(task.group_id or task_id)
 
     def cancel_human_task(self, task_id: str) -> TaskResult:
-        """Withdraw a task."""
+        """Withdraw a task, or the unfinished tasks in a group."""
         self._store.cancel(task_id)
         return self.get_human_task(task_id)
 
@@ -157,7 +173,7 @@ class HumanTools:
         self._store.mark_read(task.id)
         attachments = [
             content
-            for path in task.files
+            for path in task.files_in_tasks
             if (content := inline(Path(path), self._config.attachment_inline_max_bytes))
         ]
         return CallToolResult(
@@ -213,7 +229,7 @@ def instructions() -> str:
         " its pending list, and pass its token to request_human. Keep tasks short."
         " Give exact URLs, accounts, filters and time ranges."
         " Prefer console steps unless a script saves several."
-        " Use fields for answers."
+        " Use fields for answers and items for similar tasks."
         " Then call wait_for_human until the task is no longer pending,"
         " unless you have other work."
         " A declined task says what to do next."

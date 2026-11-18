@@ -18,10 +18,12 @@ from sqlalchemy import (
     ForeignKey,
     String,
     Table,
+    case,
     column,
     create_engine,
     delete,
     event,
+    func,
     inspect,
     or_,
     select,
@@ -79,6 +81,17 @@ class CapabilityRecord(Record):
     created_at: Mapped[float]
 
 
+class GroupRecord(Record):
+    __tablename__ = "task_groups"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    title: Mapped[str]
+    as_answered: Mapped[bool]
+    tasks: Mapped[list["TaskRecord"]] = relationship(
+        back_populates="group", order_by="TaskRecord.number"
+    )
+
+
 class MessageRecord(Record):
     __tablename__ = "messages"
 
@@ -113,7 +126,9 @@ class TaskRecord(Record):
     agent_read_at: Mapped[float | None]
     fields: Mapped[list[Any]] = mapped_column(JSON, default=list)
     answers: Mapped[dict[str, Answer] | None] = mapped_column(JSON(none_as_null=True))
+    group_id: Mapped[str | None] = mapped_column(ForeignKey("task_groups.id"))
 
+    group: Mapped[GroupRecord | None] = relationship(back_populates="tasks")
     messages: Mapped[list[MessageRecord]] = relationship(order_by=MessageRecord.id)
 
     @property
@@ -129,6 +144,10 @@ class TaskRecord(Record):
         return self.status not in get_args(WithHuman)
 
     @property
+    def unread(self) -> bool:
+        return self.agent_read_at is None or self.agent_read_at < self.updated_at
+
+    @property
     def question_read(self) -> bool:
         asked = [message.created_at for message in self.messages if message.author == "human"]
         return (
@@ -138,9 +157,25 @@ class TaskRecord(Record):
             and self.agent_read_at >= max(asked)
         )
 
+    @property
+    def group_title(self) -> str | None:
+        return self.group.title if self.group else None
+
+    @property
+    def group_position(self) -> int:
+        return self.group.tasks.index(self) + 1 if self.group else 0
+
+    @property
+    def group_size(self) -> int:
+        return len(self.group.tasks) if self.group else 0
+
 
 OPEN = TaskRecord.status.in_(get_args(OpenStatus))
 SQLITE_MASTER = table("sqlite_master", column("name", String), column("sql", String))
+
+
+def task_or_member(task_id: str) -> ColumnElement[bool]:
+    return or_(TaskRecord.id == task_id, TaskRecord.group_id == task_id)
 
 
 class Upload(NamedTuple):
@@ -163,6 +198,11 @@ def save_file(folder: Path, name: str, data: bytes) -> Path:
 
 def capability_id(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def group_status(tasks: list[Task]) -> Status:
+    statuses = {task.status for task in tasks}
+    return next((status for status in ("needs_info", "pending") if status in statuses), "done")
 
 
 def use_wal_and_foreign_keys(connection: Any, _: Any) -> None:
@@ -236,6 +276,15 @@ class Store:
             session.add(task)
         return task.id
 
+    def request_group(
+        self, title: str, requests: list[TaskRequest], ttl_hours: float, *, as_answered: bool
+    ) -> tuple[str, list[str]]:
+        tasks = [self._record(request, ttl_hours) for request in requests]
+        group_id = secrets.token_urlsafe(16)
+        with self._sessions.begin() as session:
+            session.add(GroupRecord(id=group_id, title=title, as_answered=as_answered, tasks=tasks))
+        return group_id, [task.id for task in tasks]
+
     def inbox(self) -> list[InboxTask]:
         now = self._clock()
         with self._sessions.begin() as session:
@@ -282,11 +331,11 @@ class Store:
         return [] if fields is None else FORM.validate_python(fields)
 
     def mark_read(self, task_id: str) -> None:
-        self._update(TaskRecord.id == task_id, agent_read_at=self._clock())
+        self._update(task_or_member(task_id), agent_read_at=self._clock())
 
     async def wait_until_needs_agent(self, task_id: str, seconds: float) -> Task | None:
         now = self._clock()
-        self._update(TaskRecord.id == task_id, last_waited_at=now)
+        self._update(task_or_member(task_id), last_waited_at=now)
         deadline = now + seconds
         while (task := self.task(task_id)) and not task.needs_agent:
             remaining = deadline - self._clock()
@@ -358,7 +407,9 @@ class Store:
             expires_at=now + ttl_hours * SECONDS_PER_HOUR,
         )
 
-    def _model[T: Task](self, model: type[T], record: TaskRecord, **details: Any) -> T:
+    def _model[T: Task](
+        self, model: type[T], record: TaskRecord | GroupRecord, **details: Any
+    ) -> T:
         attributes = {
             name: getattr(record, name) for name in model.model_fields if hasattr(record, name)
         }
@@ -367,7 +418,20 @@ class Store:
 
     def _task(self, session: Session, task_id: str) -> Task | None:
         task = session.scalar(select(TaskRecord).where(TaskRecord.id == task_id))
-        return None if task is None else self._model(Task, task)
+        return self._group(session, task_id) if task is None else self._model(Task, task)
+
+    def _group(self, session: Session, group_id: str) -> Task | None:
+        group = session.get(GroupRecord, group_id)
+        if group is None:
+            return None
+        tasks = [self._model(Task, task) for task in group.tasks]
+        needs_agent = not any(task.open for task in group.tasks) or any(
+            task.status == "needs_info" or (group.as_answered and not task.open and task.unread)
+            for task in group.tasks
+        )
+        return self._model(
+            Task, group, status=group_status(tasks), needs_agent=needs_agent, tasks=tasks
+        )
 
     def _capabilities(self, *, can: bool) -> list[Capability]:
         with self._sessions.begin() as session:
@@ -379,10 +443,19 @@ class Store:
             return [Capability.model_validate(each, from_attributes=True) for each in capabilities]
 
     def _pending(self, cwd: str | None) -> list[Pending]:
+        task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
         query = (
-            select(TaskRecord.id, TaskRecord.title, TaskRecord.status)
+            select(
+                task_or_group.label("id"),
+                func.coalesce(GroupRecord.title, TaskRecord.title).label("title"),
+                case(
+                    (func.max(TaskRecord.status == "needs_info"), "needs_info"), else_="pending"
+                ).label("status"),
+            )
+            .outerjoin(TaskRecord.group)
             .where(TaskRecord.human == self.human, TaskRecord.cwd == cwd, OPEN)
-            .order_by(TaskRecord.created_at, TaskRecord.number)
+            .group_by(task_or_group)
+            .order_by(func.min(TaskRecord.created_at), func.min(TaskRecord.number))
         )
         with self._sessions.begin() as session:
             self._settle(session)
@@ -397,7 +470,7 @@ class Store:
         answers: dict[str, Answer] | None = None,
     ) -> bool:
         return self._update(
-            (TaskRecord.id == task_id) & OPEN,
+            task_or_member(task_id) & OPEN,
             settle=True,
             status=status,
             result_text=result_text,

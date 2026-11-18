@@ -20,6 +20,7 @@ DeclineKind = Literal["cannot", "too_much_effort"]
 Author = Literal["human", "agent"]
 
 MAX_STEPS = 3
+MAX_ITEMS = 10
 MAX_STEP_CHARACTERS = 300
 FENCED = re.compile(
     r"^ {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})[^`\n]*(?:\n|\Z)"
@@ -151,6 +152,14 @@ def answers_model(fields: list[FormField]) -> type[Model]:
     return create_model("Answers", __base__=Model, **answers)
 
 
+class Item(Model):
+    title: Title
+    steps: Steps = ""
+
+
+Items = Annotated[list[Item], Field(min_length=2, max_length=MAX_ITEMS)]
+
+
 class Capability(Model):
     id: str
     summary: str
@@ -199,15 +208,28 @@ class Task(Model):
     title: str
     status: Status
     needs_agent: bool
+    group_id: str | None = None
     decline_kind: DeclineKind | None = None
     result_text: str | None = None
     answers: dict[str, Answer] | None = None
     messages: list[Message] = []
     files: list[str] = []
+    tasks: list["Task"] = []
+
+    @property
+    def files_in_tasks(self) -> list[str]:
+        return [path for each in [self, *self.tasks] for path in each.files]
+
+    @property
+    def decline_kinds(self) -> list[DeclineKind]:
+        return sorted({each.decline_kind for each in [self, *self.tasks] if each.decline_kind})
 
 
 class InboxTask(TaskRequest, Task):
     capability_saved: bool
+    group_title: str | None
+    group_position: int
+    group_size: int
     age_seconds: float
     agent_waiting: bool
     open: bool

@@ -11,4 +11,4 @@ DECLINED: dict[DeclineKind, str] = {
 
 
 def guidance(task: Task) -> list[str]:
-    return [DECLINED[task.decline_kind]] if task.decline_kind else []
+    return [DECLINED[kind] for kind in task.decline_kinds]

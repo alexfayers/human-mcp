@@ -9,7 +9,7 @@ from mcp.types import TextContent
 
 from human_mcp.cli import command_notifier
 from human_mcp.config import Config
-from human_mcp.models import DeclineKind
+from human_mcp.models import Capability, DeclineKind
 from human_mcp.report import DECLINED
 from human_mcp.store import Store
 from human_mcp.tools import HumanTools, create_server
@@ -29,12 +29,17 @@ async def test_list_shows_open_tasks_filed_from_the_same_directory(
     await agent.request(cwd="~/git/shop", title="Already done")
     await agent.request(cwd="~/git/other")
     await agent.request(title="Filed without a directory")
+    group = await agent.request(
+        cwd="~/git/shop", title="Review 2 PRs", items=[{"title": "PR 1"}, {"title": "PR 2"}]
+    )
     store.complete(next(task.id for task in store.inbox() if task.title == "Already done"), "ok")
+    store.ask(next(task.id for task in store.inbox() if task.title == "PR 2"), "Which PR?")
 
     capabilities = await agent("list_human_capabilities", cwd="~/git/shop")
 
     assert capabilities["pending"] == [
         {"id": asked, "title": TASK["title"], "status": "pending"},
+        {"id": group, "title": "Review 2 PRs", "status": "needs_info"},
     ]
     [unscoped] = (await agent("list_human_capabilities"))["pending"]
     assert unscoped["title"] == "Filed without a directory"
@@ -269,3 +274,90 @@ async def test_store_upgrades_a_database_from_an_older_version(
 
     kept = store.task("old")
     assert kept and kept.result_text == "ok"
+
+
+RAW_SQL_SCHEMA = [
+    """CREATE TABLE capabilities (
+    id TEXT PRIMARY KEY,
+    human TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    can INTEGER NOT NULL CHECK (can IN (0, 1)),
+    created_at REAL NOT NULL
+)""",
+    """CREATE TABLE task_groups (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    as_answered INTEGER NOT NULL CHECK (as_answered IN (0, 1))
+)""",
+    """CREATE TABLE tasks (
+    id TEXT PRIMARY KEY,
+    human TEXT NOT NULL,
+    title TEXT NOT NULL,
+    steps TEXT NOT NULL,
+    needed TEXT NOT NULL,
+    why TEXT,
+    urgency TEXT NOT NULL CHECK (urgency IN ('blocking', 'whenever')),
+    agent TEXT,
+    cwd TEXT,
+    session TEXT,
+    session_label TEXT,
+    status TEXT NOT NULL CHECK (status IN ('waiting', 'pending', 'needs_info', 'done', 'failed',
+        'declined', 'cancelled', 'expired')),
+    decline_kind TEXT CHECK (decline_kind IN ('cannot', 'too_much_effort')),
+    result_text TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    last_waited_at REAL,
+    agent_read_at REAL,
+    fields TEXT NOT NULL DEFAULT '[]',
+    answers TEXT,
+    group_id TEXT REFERENCES task_groups (id),
+    capability TEXT NOT NULL DEFAULT '',
+    after TEXT
+)""",
+    """CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    task_id TEXT NOT NULL REFERENCES tasks (id),
+    author TEXT NOT NULL CHECK (author IN ('human', 'agent')),
+    text TEXT NOT NULL,
+    created_at REAL NOT NULL
+)""",
+]
+
+
+async def test_store_keeps_the_data_of_a_database_built_with_raw_sql(
+    tmp_path: Path, clock: Clock
+) -> None:
+    older = sqlite3.connect(tmp_path / "human.db")
+    for table in RAW_SQL_SCHEMA:
+        older.execute(table)
+    older.execute("INSERT INTO capabilities VALUES ('read-logs', 'ada', 'Read logs', 1, 0)")
+    older.execute("INSERT INTO task_groups VALUES ('reviews', 'Review PRs', 1)")
+    fields = '[{"name":"ok","label":"Looks fine?","optional":false,"kind":"yes_no"}]'
+    for task_id, group_id, status, answers in [
+        ("second", "reviews", "pending", None),
+        ("first", "reviews", "done", '{"ok": true}'),
+        ("asked", None, "needs_info", None),
+    ]:
+        older.execute(
+            "INSERT INTO tasks VALUES (?, 'ada', ?, '', 'x', NULL, 'blocking', NULL, '~/shop',"
+            " NULL, NULL, ?, NULL, NULL, 0, 0, 9e9, NULL, NULL, ?, ?, ?, 'Read logs', NULL)",
+            (task_id, task_id.title(), status, fields, answers, group_id),
+        )
+    older.execute("INSERT INTO messages VALUES (1, 'asked', 'human', 'Which host?', 0)")
+    older.commit()
+    store = Store(tmp_path, human="ada", clock=clock, sleep=clock.sleep)
+
+    group, asked = store.task("reviews"), store.task("asked")
+    assert store.capabilities().can == [Capability(id="read-logs", summary="Read logs")]
+    assert group and [(task.id, task.answers) for task in group.tasks] == [
+        ("second", None),
+        ("first", {"ok": True}),
+    ]
+    assert asked and [message.text for message in asked.messages] == ["Which host?"]
+    assert [field.name for field in store.form("asked")] == ["ok"]
+    assert [pending.id for pending in store.capabilities(cwd="~/shop").pending] == [
+        "reviews",
+        "asked",
+    ]
