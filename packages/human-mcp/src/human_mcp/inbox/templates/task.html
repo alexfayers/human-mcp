@@ -22,6 +22,9 @@
       <div class="state{% if attention %} attention{% endif %}">{{ label }}</div>
     </header>
     <div class="body">
+      {% if task.follows %}
+      <p class="follows">Follow-up to: {{ task.follows.title }}{% if task.follows | answer %} - {{ task.follows | answer }}{% endif %}</p>
+      {% endif %}
       {% if task.why %}<p class="why">{{ task.why | linked }}</p>{% endif %}
       {% if task.steps %}
       <div class="steps">

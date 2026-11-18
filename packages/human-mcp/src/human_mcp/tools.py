@@ -79,6 +79,7 @@ class HumanTools:
         why: Note | None = None,
         urgency: Urgency = "blocking",
         cwd: str | None = None,
+        after: str | None = None,
         ttl_hours: float | None = None,
         agent: Annotated[str | None, Resolve(client_name)] = None,
     ) -> Receipt:
@@ -95,9 +96,14 @@ class HumanTools:
         steps. The title names the group and shows on each task. why, needed and fields
         apply to all of them. You hear back once all are answered, or after each answer with
         as_answered.
+        To wait for an earlier task or group, pass its id as after. The human sees this task
+        once that one is done, with its answer. If it ends any other way, this one is
+        cancelled.
         """
         if not fields and not needed:
             raise ToolError("Ask for answers with fields, or say what you need in needed.")
+        if after:
+            found(after, self._store.task(after))
         capabilities = self.list_human_capabilities(cwd)
         saved = checked_capability(capability, token, capabilities)
         request = TaskRequest(
@@ -110,6 +116,7 @@ class HumanTools:
             agent=agent,
             cwd=cwd,
             fields=fields or [],
+            after=after,
         )
         ttl = self._config.default_ttl_hours if ttl_hours is None else ttl_hours
         if items:
@@ -229,8 +236,8 @@ def instructions() -> str:
         " its pending list, and pass its token to request_human. Keep tasks short."
         " Give exact URLs, accounts, filters and time ranges."
         " Prefer console steps unless a script saves several."
-        " Use fields for answers and items for similar tasks."
-        " Then call wait_for_human until the task is no longer pending,"
+        " Use fields for answers, items for similar tasks and after for a task that waits"
+        " on another. Then call wait_for_human until the task is no longer pending,"
         " unless you have other work."
         " A declined task says what to do next."
         " A failed task's result_text may hold the human's own version."

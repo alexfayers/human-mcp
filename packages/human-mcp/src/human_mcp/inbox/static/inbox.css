@@ -69,6 +69,7 @@ button:disabled,
 .state.attention { color: var(--accent); }
 .body > :first-child { margin-top: .75rem; }
 .why { color: var(--muted); margin: .75rem 0 0; }
+.follows { color: var(--muted); font-size: .875rem; margin: .75rem 0 0; padding-left: .9rem; border-left: 2px solid var(--line); }
 .steps { margin-top: 1rem; }
 .steps p { margin: .5rem 0; white-space: pre-wrap; }
 pre {

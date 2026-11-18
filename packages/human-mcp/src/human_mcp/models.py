@@ -12,7 +12,7 @@ from pydantic import (
     create_model,
 )
 
-WithHuman = Literal["pending"]
+WithHuman = Literal["waiting", "pending"]
 OpenStatus = Literal[WithHuman, "needs_info"]
 Status = Literal[OpenStatus, "done", "failed", "declined", "cancelled", "expired"]
 Urgency = Literal["blocking", "whenever"]
@@ -196,6 +196,7 @@ class TaskRequest(Model):
     agent: str | None
     cwd: str | None
     fields: list[FormField]
+    after: str | None = None
 
 
 class Message(Model):
@@ -209,6 +210,7 @@ class Task(Model):
     status: Status
     needs_agent: bool
     group_id: str | None = None
+    after: str | None = None
     decline_kind: DeclineKind | None = None
     result_text: str | None = None
     answers: dict[str, Answer] | None = None
@@ -226,6 +228,7 @@ class Task(Model):
 
 
 class InboxTask(TaskRequest, Task):
+    follows: Task | None = None
     capability_saved: bool
     group_title: str | None
     group_position: int

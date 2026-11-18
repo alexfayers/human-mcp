@@ -272,8 +272,12 @@ async def test_store_upgrades_a_database_from_an_older_version(
     older.commit()
     store = Store(tmp_path, human="ada", clock=clock, sleep=clock.sleep)
 
-    kept = store.task("old")
+    async with connect(HumanTools(store, Config())) as agent:
+        follow_up = await agent.request(after="old")
+
+    kept, released = store.task("old"), store.task(follow_up)
     assert kept and kept.result_text == "ok"
+    assert released and released.status == "pending"
 
 
 RAW_SQL_SCHEMA = [

@@ -112,6 +112,7 @@ templates.filters |= {
     "comment_field": comment_field,
     "age": age,
     "state": state,
+    "answer": answer,
     "outcome": outcome,
     "segmented": segmented,
 }

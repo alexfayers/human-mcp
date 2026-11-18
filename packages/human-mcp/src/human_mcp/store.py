@@ -35,6 +35,7 @@ from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
     Session,
+    aliased,
     mapped_column,
     relationship,
     sessionmaker,
@@ -127,6 +128,7 @@ class TaskRecord(Record):
     fields: Mapped[list[Any]] = mapped_column(JSON, default=list)
     answers: Mapped[dict[str, Answer] | None] = mapped_column(JSON(none_as_null=True))
     group_id: Mapped[str | None] = mapped_column(ForeignKey("task_groups.id"))
+    after: Mapped[str | None]
 
     group: Mapped[GroupRecord | None] = relationship(back_populates="tasks")
     messages: Mapped[list[MessageRecord]] = relationship(order_by=MessageRecord.id)
@@ -171,6 +173,9 @@ class TaskRecord(Record):
 
 
 OPEN = TaskRecord.status.in_(get_args(OpenStatus))
+EARLIER = aliased(TaskRecord, name="earlier")
+FOLLOWS_EARLIER = or_(TaskRecord.after == EARLIER.id, TaskRecord.after == EARLIER.group_id)
+UNDONE = (EARLIER.status != "done") & EARLIER.status.not_in(get_args(OpenStatus))
 SQLITE_MASTER = table("sqlite_master", column("name", String), column("sql", String))
 
 
@@ -202,7 +207,9 @@ def capability_id(name: str) -> str:
 
 def group_status(tasks: list[Task]) -> Status:
     statuses = {task.status for task in tasks}
-    return next((status for status in ("needs_info", "pending") if status in statuses), "done")
+    return next(
+        (status for status in ("needs_info", "pending", "waiting") if status in statuses), "done"
+    )
 
 
 def use_wal_and_foreign_keys(connection: Any, _: Any) -> None:
@@ -298,6 +305,7 @@ class Store:
                 select(TaskRecord)
                 .where(
                     TaskRecord.human == self.human,
+                    TaskRecord.status != "waiting",
                     OPEN | (TaskRecord.updated_at > now - RECENT_SECONDS),
                 )
                 .order_by(TaskRecord.created_at, TaskRecord.number)
@@ -309,6 +317,7 @@ class Store:
                 self._model(
                     InboxTask,
                     task,
+                    follows=task.after and self._task(session, task.after),
                     capability_saved=capability_id(task.capability) in saved,
                     age_seconds=now - task.created_at,
                     agent_waiting=(task.last_waited_at or task.created_at)
@@ -401,7 +410,7 @@ class Store:
             **request.model_dump(mode="json"),
             id=secrets.token_urlsafe(16),
             human=self.human,
-            status="pending",
+            status="pending" if request.after is None else "waiting",
             created_at=now,
             updated_at=now,
             expires_at=now + ttl_hours * SECONDS_PER_HOUR,
@@ -526,3 +535,26 @@ class Store:
             .where(OPEN, TaskRecord.expires_at <= now)
             .values(status="expired", updated_at=now)
         )
+        session.execute(
+            update(TaskRecord)
+            .where(
+                TaskRecord.status == "waiting",
+                ~select(EARLIER).where(FOLLOWS_EARLIER, EARLIER.status != "done").exists(),
+            )
+            .values(status="pending", updated_at=now)
+        )
+        while follow_ups := session.execute(
+            select(TaskRecord, EARLIER)
+            .join(EARLIER, FOLLOWS_EARLIER)
+            .where(TaskRecord.status == "waiting", UNDONE)
+            .order_by(EARLIER.number)
+        ).all():
+            first_undone: dict[TaskRecord, TaskRecord] = {}
+            for task, earlier in follow_ups:
+                first_undone.setdefault(task, earlier)
+            for task, earlier in first_undone.items():
+                task.status, task.updated_at = "cancelled", now
+                task.result_text = (
+                    f"Cancelled because the task it follows, {earlier.id}, is {earlier.status}."
+                )
+            session.flush()
