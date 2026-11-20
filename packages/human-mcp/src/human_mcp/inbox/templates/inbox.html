@@ -27,6 +27,7 @@
     <li>
       <span>{{ capability.summary }}</span>
       <button class="quiet outcome" hx-delete="/capabilities/{{ capability.id }}" hx-target="#inbox">Remove</button>
+      <input class="notes" type="text" name="notes" value="{{ capability.notes }}" placeholder="Notes for agents, like &quot;I can't paste&quot;" hx-post="/capabilities/{{ capability.id }}/notes" hx-trigger="change" hx-target="#inbox">
     </li>
     {% else %}
     <li class="none">Nothing yet</li>

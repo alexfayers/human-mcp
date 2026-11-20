@@ -60,7 +60,7 @@ When you need something only the human can do, like a command or query you lack 
 
 | Tool | Does |
 | --- | --- |
-| `list_human_capabilities` | Lists what you can and can't do, and open tasks. |
+| `list_human_capabilities` | Lists what you can and can't do, your notes on each, and open tasks. |
 | `request_human` | Files a task. |
 | `get_human_task` | Reads a task. |
 | `wait_for_human` | Waits for you to answer. |
@@ -73,6 +73,8 @@ A task can ask for typed answers with `fields`, hold several similar tasks with 
 ## Inbox
 
 Open `http://127.0.0.1:8765/`. It listens on `127.0.0.1` only and has no auth, so add your own before you expose it. To use it from another machine, forward the port, for example with `ssh -L 8765:127.0.0.1:8765 <host>`.
+
+Under "What you can do", add a note to a capability, like "I can't paste". Agents get it with the capability.
 
 ## Config
 

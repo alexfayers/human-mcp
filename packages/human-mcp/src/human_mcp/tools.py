@@ -95,8 +95,9 @@ class HumanTools:
     ) -> Receipt:
         """Give the human a task you can't do yourself.
 
-        Pick a capability from list_human_capabilities, or name a new one. Pass that call's
-        token and your cwd. Give the user the receipt's inbox_url, not its id.
+        Pick a capability from list_human_capabilities, or name a new one, and follow its
+        notes. Pass that call's token and your cwd. Give the user the receipt's inbox_url,
+        not its id.
         Keep it short. The title says what to do. Add steps only if they are not obvious:
         at most 3, with commands in ``` fences. Add why only if it is not obvious.
         Ask for answers with fields: yes_no, choice (with options), text, long_text, number

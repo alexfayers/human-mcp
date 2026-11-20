@@ -176,6 +176,13 @@ def create_app(store: Store) -> Starlette:
         store.save_capability(summary, can=form.get("can") == "yes")
         return HTMLResponse(render_inbox())
 
+    async def note(request: Request) -> Response:
+        form = await request.form()
+        store.note_capability(
+            request.path_params["capability_id"], str(form.get("notes", "")).strip()
+        )
+        return HTMLResponse(render_inbox())
+
     async def forget(request: Request) -> Response:
         store.remove_capability(request.path_params["capability_id"])
         return HTMLResponse(render_inbox())
@@ -199,6 +206,7 @@ def create_app(store: Store) -> Starlette:
             Route("/tasks/{task_id}", same_site_only(act), methods=["POST"]),
             Route("/capabilities", same_site_only(add_capability), methods=["POST"]),
             Route("/capabilities/{capability_id}", same_site_only(forget), methods=["DELETE"]),
+            Route("/capabilities/{capability_id}/notes", same_site_only(note), methods=["POST"]),
             Route("/api/agent/tasks/{task_id}", agent_task),
             Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
         ],

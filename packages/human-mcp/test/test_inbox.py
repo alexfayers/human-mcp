@@ -172,6 +172,22 @@ async def test_human_edits_capabilities_by_hand(client: TestClient, agent: Agent
     assert "Approve releases" in inbox and "Touch a security key" not in inbox
 
 
+async def test_human_leaves_notes_on_a_capability_for_agents(
+    client: TestClient, agent: Agent
+) -> None:
+    client.post("/capabilities", data={"summary": "Run scripts on the ops box", "can": "no"})
+    token = await agent.token()
+
+    inbox = client.post(
+        "/capabilities/run-scripts-on-the-ops-box/notes", data={"notes": "I can't paste."}
+    ).text
+
+    capabilities = await agent("list_human_capabilities")
+    assert capabilities["cannot"][0]["notes"] == "I can't paste."
+    assert capabilities["token"] == token
+    assert "I can&#39;t paste." in inbox
+
+
 async def test_human_and_agent_talk_before_the_task_is_done(
     client: TestClient, agent: Agent
 ) -> None:

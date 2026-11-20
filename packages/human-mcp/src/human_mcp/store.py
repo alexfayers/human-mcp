@@ -80,6 +80,7 @@ class CapabilityRecord(Record):
     summary: Mapped[str]
     can: Mapped[bool]
     created_at: Mapped[float]
+    notes: Mapped[str] = mapped_column(default="")
 
 
 class GroupRecord(Record):
@@ -262,6 +263,14 @@ class Store:
                     index_elements=[CapabilityRecord.id],
                     set_={"summary": upsert.excluded.summary, "can": upsert.excluded.can},
                 )
+            )
+
+    def note_capability(self, capability_id: str, notes: str) -> None:
+        with self._sessions.begin() as session:
+            session.execute(
+                update(CapabilityRecord)
+                .where(CapabilityRecord.id == capability_id)
+                .values(notes=notes)
             )
 
     def remove_capability(self, capability_id: str) -> None:

@@ -179,13 +179,17 @@ Items = Annotated[list[Item], Field(min_length=2, max_length=MAX_ITEMS)]
 class Capability(Model):
     id: str
     summary: str
+    notes: str = ""
 
 
 CAPABILITY_LIST = TypeAdapter(list[Capability])
 
 
 def list_token(capabilities: dict[str, Any]) -> str:
-    return hashlib.sha256(CAPABILITY_LIST.dump_json(capabilities["cannot"])).hexdigest()[:16]
+    listed = CAPABILITY_LIST.dump_json(
+        capabilities["cannot"], include={"__all__": {"id", "summary"}}
+    )
+    return hashlib.sha256(listed).hexdigest()[:16]
 
 
 class Pending(Model):
