@@ -22,6 +22,7 @@ Author = Literal["human", "agent"]
 MAX_STEPS = 3
 MAX_ITEMS = 10
 MAX_STEP_CHARACTERS = 300
+MAX_SCRIPT_CHARACTERS = 1500
 SESSION_ID_SHOWN = 6
 FENCED = re.compile(
     r"^ {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})[^`\n]*(?:\n|\Z)"
@@ -50,6 +51,17 @@ def brief_steps(steps: str) -> str:
     return steps
 
 
+def short_scripts(steps: str) -> str:
+    if (
+        count := sum(len(match["code"]) for match in FENCED.finditer(steps))
+    ) > MAX_SCRIPT_CHARACTERS:
+        raise ValueError(
+            f"has {count} characters inside ``` fences."
+            f" Cut it to {MAX_SCRIPT_CHARACTERS} or fewer, or split the task."
+        )
+    return steps
+
+
 def distinct[T](values: list[T]) -> list[T]:
     if len(set(values)) < len(values):
         raise ValueError("must all be different")
@@ -71,9 +83,10 @@ CapabilityName = Annotated[
 Steps = Annotated[
     str,
     AfterValidator(brief_steps),
+    AfterValidator(short_scripts),
     Field(
         description=f"At most {MAX_STEPS} steps and {MAX_STEP_CHARACTERS} characters"
-        " outside ``` fences."
+        f" outside ``` fences, and {MAX_SCRIPT_CHARACTERS} inside them."
     ),
 ]
 FiniteNumber = Annotated[float, Field(allow_inf_nan=False)]

@@ -112,6 +112,7 @@ async def test_request_named_like_a_saved_capability_reuses_it(store: Store, age
         ("title", "x" * 81),
         ("steps", "x" * 301),
         ("steps", "1. a\n2. b\n3. c\n4. d"),
+        ("steps", "```\n" + "x" * 1501 + "\n```"),
         ("why", "x" * 161),
         ("needed", "x" * 161),
     ],
