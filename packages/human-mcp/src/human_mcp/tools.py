@@ -30,9 +30,9 @@ from human_mcp.store import Store, capability_id
 PROGRESS_SECONDS = 15
 
 WHEN_TO_USE = (
-    "When you need something you can't do yourself, like a command or query you lack"
-    " access to, an approval, a UI check or a login refresh, ask the human with"
-    " request_human, never in chat."
+    "When you need something only the human can do, like a command or query you lack"
+    " access to, a UI check, a login refresh or their judgement on a result, ask the"
+    " human with request_human, never in chat."
 )
 HOW_TO_WAIT = {
     False: "Then call wait_for_human until the task is no longer pending,"
@@ -270,13 +270,14 @@ def instructions(wakes: bool) -> str:
     return (
         f"{WHEN_TO_USE}\n\n"
         "First call list_human_capabilities with your cwd. Don't ask again for anything in"
-        " its pending list, and pass its token to request_human. Keep tasks short."
-        " Give exact URLs, accounts, filters and time ranges."
-        " Prefer console steps unless a script saves several."
-        " Use fields for answers, items for similar tasks and after for a task that waits"
-        f" on another. {HOW_TO_WAIT[wakes]}"
+        " its pending list, and pass its token to request_human."
+        " Don't ask the human to approve your own plan or to make a choice you can make."
+        " Check the thing is still open before you file. Keep tasks short and in plain"
+        " words. Name the ticket or PR it is for, and give exact URLs, accounts, filters"
+        " and time ranges. Prefer console steps unless a script saves several."
+        " Use fields for answers, items for parallel tasks and after for ordered steps."
+        f" {HOW_TO_WAIT[wakes]}"
         " A declined task says what to do next."
-        " A failed task's result_text may hold the human's own version."
     )
 
 

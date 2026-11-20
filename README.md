@@ -53,7 +53,7 @@ Cursor may not pass server instructions to the model, so add this rule as `.curs
 ---
 alwaysApply: true
 ---
-When you need something you can't do yourself, like a command or query you lack access to, an approval, a UI check or a login refresh, ask the human with request_human, never in chat.
+When you need something only the human can do, like a command or query you lack access to, a UI check, a login refresh or their judgement on a result, ask the human with request_human, never in chat.
 ```
 
 ## Tools
