@@ -49,6 +49,10 @@ button:disabled,
 .titles a { display: block; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
 .titles a:hover, .titles a[aria-current] { color: var(--text); }
 @media (max-width: 32rem) { .titles { display: none; } }
+@media (max-width: 32rem), (max-height: 40rem) {
+  main { height: auto; min-height: 100dvh; }
+  .task .body { overflow-y: visible; }
+}
 .task form {
   background: var(--card); border: 1px solid var(--line); border-radius: 14px;
   padding: 1.5rem 0; margin: 0;
