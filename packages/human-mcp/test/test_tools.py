@@ -255,6 +255,16 @@ async def test_notify_command_is_read_from_the_config_for_each_task(store: Store
     assert commands == [["notify-send", "Read the error rate"]]
 
 
+async def test_tools_restart_the_inbox_if_it_stopped(store: Store) -> None:
+    checks: list[None] = []
+
+    async with connect(HumanTools(store, Config(), inbox=lambda: checks.append(None))) as agent:
+        task_id = await agent.request()
+        await agent("get_human_task", task_id=task_id)
+
+    assert len(checks) == 2
+
+
 async def test_every_tool_tells_agents_when_to_hand_work_to_the_human(tools: HumanTools) -> None:
     server = create_server(tools)
     assert server.instructions

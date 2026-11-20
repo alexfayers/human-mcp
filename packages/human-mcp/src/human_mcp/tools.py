@@ -59,10 +59,12 @@ class HumanTools:
         store: Store,
         config: Config,
         notify: Notify | None = None,
+        inbox: Callable[[], None] = lambda: None,
     ) -> None:
         self._store = store
         self._config = config
         self._notify = notify
+        self._inbox = inbox
 
     def list_human_capabilities(
         self, cwd: str | None = None, session: Session = None
@@ -144,6 +146,7 @@ class HumanTools:
             task_id = first_task_id = self._store.request(request, ttl)
         task = found(task_id, self._store.task(task_id))
         task_url = f"{self._config.inbox_url}#{first_task_id}"
+        self._inbox()
         if self._notify and task.status == "pending":
             self._notify(title, task_url)
         return Receipt(
@@ -215,6 +218,7 @@ class HumanTools:
         return self.get_human_task(task_id)
 
     def _result(self, task: Task) -> CallToolResult:
+        self._inbox()
         self._store.mark_read(task.id)
         attachments = [
             content

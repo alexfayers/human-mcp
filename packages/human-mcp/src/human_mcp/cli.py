@@ -7,6 +7,7 @@ import sys
 import time
 import urllib.request
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 import uvicorn
@@ -17,6 +18,7 @@ from human_mcp.store import Store
 from human_mcp.tools import HumanTools, Notify, create_server, instructions
 
 SERVE = [sys.executable, "-m", "human_mcp.cli", "serve"]
+INBOX_LOG = "inbox.log"
 HEALTH_TIMEOUT_SECONDS = 1
 SHUTDOWN_GRACE_SECONDS = 1
 RETRY_SECONDS = 5
@@ -32,14 +34,15 @@ def open_store(config: Config) -> Store:
     return Store(private_data_dir(config.data_dir), config.human)
 
 
-def run_detached(command: list[str]) -> None:
-    subprocess.Popen(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+def run_detached(command: list[str], log: Path | None = None) -> None:
+    with log.open("ab") if log else open(os.devnull, "wb") as output:
+        subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
 
 
 def command_notifier(
@@ -52,12 +55,12 @@ def command_notifier(
     return notify
 
 
-def ensure_inbox(config: Config, start: Callable[[list[str]], object] = run_detached) -> None:
+def ensure_inbox(config: Config, start: Callable[[list[str], Path], object] = run_detached) -> None:
     try:
         with urllib.request.urlopen(f"{config.base_url}/health", timeout=HEALTH_TIMEOUT_SECONDS):
             pass
     except OSError:
-        start(SERVE)
+        start(SERVE, private_data_dir(config.data_dir) / INBOX_LOG)
 
 
 def handed_task_id(value: object) -> str | None:
@@ -138,7 +141,9 @@ def serve(config: Config) -> None:
 
 def stdio(config: Config) -> None:
     ensure_inbox(config)
-    tools = HumanTools(open_store(config), config, command_notifier())
+    tools = HumanTools(
+        open_store(config), config, command_notifier(), inbox=lambda: ensure_inbox(config)
+    )
     create_server(tools, wakes=os.environ.get(WAKES_ENV) == "1").run("stdio")
 
 

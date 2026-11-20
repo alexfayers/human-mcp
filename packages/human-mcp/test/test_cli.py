@@ -43,12 +43,17 @@ def test_only_the_human_can_read_the_data_folder(tmp_path: Path, existing: bool)
     assert stat.S_IMODE(data_dir.stat().st_mode) == 0o700
 
 
-def test_inbox_daemon_starts_when_it_is_not_running() -> None:
-    started: list[list[str]] = []
+def test_inbox_daemon_starts_when_it_is_not_running_and_logs_to_the_data_folder(
+    tmp_path: Path,
+) -> None:
+    started: list[tuple[list[str], Path]] = []
 
-    ensure_inbox(Config(port=unused_port()), start=started.append)
+    ensure_inbox(
+        Config(port=unused_port(), data_dir=tmp_path),
+        start=lambda command, log: started.append((command, log)),
+    )
 
-    assert started == [[sys.executable, "-m", "human_mcp.cli", "serve"]]
+    assert started == [([sys.executable, "-m", "human_mcp.cli", "serve"], tmp_path / "inbox.log")]
 
 
 def test_inbox_daemon_stops_promptly_while_an_agent_waits_on_a_task(tmp_path: Path) -> None:

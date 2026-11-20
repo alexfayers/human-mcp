@@ -72,7 +72,7 @@ A task can ask for typed answers with `fields`, hold several similar tasks with 
 
 ## Inbox
 
-Open `http://127.0.0.1:8765/`. It listens on `127.0.0.1` only and has no auth, so add your own before you expose it. To use it from another machine, forward the port, for example with `ssh -L 8765:127.0.0.1:8765 <host>`.
+Open `http://127.0.0.1:8765/`. The tools start the inbox if it isn't running, and it logs to `inbox.log` in `data_dir`. It listens on `127.0.0.1` only and has no auth, so add your own before you expose it. To use it from another machine, forward the port, for example with `ssh -L 8765:127.0.0.1:8765 <host>`.
 
 Under "What you can do", add a note to a capability, like "I can't paste". Agents get it with the capability.
 
@@ -84,7 +84,7 @@ Under "What you can do", add a note to a capability, like "I can't paste". Agent
 | --- | --- | --- |
 | `human` | your login name | Your name. |
 | `port` | `8765` | Inbox port. |
-| `data_dir` | `~/.local/share/human-mcp` | Database and attached files. |
+| `data_dir` | `~/.local/share/human-mcp` | Database, attached files and the inbox log. |
 | `notify_command` | none | Command to run for each new task, as a list. `{title}` and `{url}` are filled in, for example `["notify-send", "{title}", "{url}"]`. |
 | `default_ttl_hours` | `24` | Hours before an unfinished task expires. |
 | `wait_seconds` | `45` | How long one `wait_for_human` call waits. Keep it under the client's tool timeout. |
