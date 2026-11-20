@@ -336,10 +336,12 @@ class Store:
             self._settle(session)
             return self._task(session, task_id)
 
-    def form(self, task_id: str) -> list[FormField]:
+    def form(self, task_id: str) -> tuple[list[FormField], str]:
         with self._sessions.begin() as session:
-            fields = session.scalar(select(TaskRecord.fields).where(TaskRecord.id == task_id))
-        return [] if fields is None else FORM.validate_python(fields)
+            row = session.execute(
+                select(TaskRecord.fields, TaskRecord.needed).where(TaskRecord.id == task_id)
+            ).first()
+        return ([], "") if row is None else (FORM.validate_python(row.fields), row.needed)
 
     def mark_read(self, task_id: str) -> None:
         self._update(task_or_member(task_id), agent_read_at=self._clock())

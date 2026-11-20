@@ -146,7 +146,6 @@ async def test_agents_see_the_limits_in_the_tool_schema(agent: Agent) -> None:
             ]
         },
         {"fields": [{"name": "region", "label": "Region", "kind": "choice"}]},
-        {"fields": [], "needed": None},
     ],
 )
 async def test_unclear_form_is_rejected(agent: Agent, form: dict[str, Any]) -> None:
@@ -381,7 +380,7 @@ async def test_store_keeps_the_data_of_a_database_built_with_raw_sql(
         ("first", {"ok": True}),
     ]
     assert asked and [message.text for message in asked.messages] == ["Which host?"]
-    assert [field.name for field in store.form("asked")] == ["ok"]
+    assert [field.name for field in store.form("asked")[0]] == ["ok"]
     assert [pending.id for pending in store.capabilities(cwd="~/shop").pending] == [
         "reviews",
         "asked",

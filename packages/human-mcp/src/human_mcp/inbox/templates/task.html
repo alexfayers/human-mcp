@@ -45,9 +45,10 @@
     </div>
     <div class="answer">
       {% if not comments %}
+      {% set optional = task.fields or not task.needed %}
       <label class="field">
-        {% if task.fields %}<span>Comments<small>optional</small></span>{% else %}<span>Your answer</span>{% endif %}
-        <textarea name="text" required{% if task.fields %} data-optional placeholder="{{ reason_hint }}"{% endif %}></textarea>
+        {% if optional %}<span>Comments<small>optional</small></span>{% else %}<span>Your answer</span>{% endif %}
+        <textarea name="text" required{% if optional %} placeholder="{{ reason_hint }}"{% endif %}></textarea>
       </label>
       {% endif %}
       <div class="secrets" id="secrets-{{ task.id }}"></div>

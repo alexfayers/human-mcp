@@ -273,6 +273,15 @@ async def test_human_cannot_send_an_empty_answer(
     assert reply(client, await agent.request(), action, text=" ") == 400
 
 
+async def test_a_task_that_asks_for_nothing_is_answered_by_done(
+    client: TestClient, agent: Agent
+) -> None:
+    task_id = await agent.request(needed=None)
+
+    assert reply(client, task_id, "done") == 200
+    assert (await agent("get_human_task", task_id=task_id))["status"] == "done"
+
+
 async def test_human_can_finish_with_only_a_file_or_decline_without_words(
     client: TestClient, agent: Agent
 ) -> None:

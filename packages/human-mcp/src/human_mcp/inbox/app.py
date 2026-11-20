@@ -161,9 +161,9 @@ def create_app(store: Store) -> Starlette:
 
     def complete(task_id: str, form: FormData, text: str) -> bool:
         files = uploads(form)
-        fields = store.form(task_id)
+        fields, needed = store.form(task_id)
         if not fields:
-            return store.complete(task_id, text if files else written(text), files)
+            return store.complete(task_id, written(text) if needed and not files else text, files)
         comments = comment_field(fields)
         values, field_files = answers(fields, form, comments, text)
         return store.complete(task_id, "" if comments else text, files + field_files, values)

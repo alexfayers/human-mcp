@@ -102,6 +102,8 @@ class HumanTools:
         Ask for answers with fields: yes_no, choice (with options), text, long_text, number
         or file. Mark a field optional if you can do without it. Use needed only for what
         fields can't ask. Every task has a comment box, so don't add a comments field.
+        If there is nothing to send back, leave out fields and needed: Done is the answer.
+        Never add a field that only confirms it is done.
         For several similar tasks, such as reviews, pass items, each with its own title and
         steps. The title names the group and shows on each task. why, needed and fields
         apply to all of them. You hear back once all are answered, or after each answer with
@@ -110,8 +112,6 @@ class HumanTools:
         once that one is done, with its answer. If it ends any other way, this one is
         cancelled.
         """
-        if not fields and not needed:
-            raise ToolError("Ask for answers with fields, or say what you need in needed.")
         if after:
             found(after, self._store.task(after))
         capabilities = self.list_human_capabilities(cwd, session)
