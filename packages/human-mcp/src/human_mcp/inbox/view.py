@@ -71,9 +71,7 @@ def state(task: InboxTask) -> Part:
         return "Waiting for the agent to read your question", False
     if task.messages and task.messages[-1].author == "agent":
         return "The agent answered", True
-    return (
-        "The agent is waiting on this" if task.urgency == "blocking" else "When you have time"
-    ), False
+    return ("The agent is waiting on this" if task.urgency == "blocking" else "No rush"), False
 
 
 def shown(value: Answer) -> str:

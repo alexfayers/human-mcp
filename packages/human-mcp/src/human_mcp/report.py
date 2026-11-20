@@ -5,6 +5,8 @@ DECLINED: dict[DeclineKind, str] = {
     " Don't ask again for this request, in chat or as a new or smaller task."
     " Find another way or report that you are blocked."
     " A new request from the user starts over.",
+    "not_now": "The human skipped this task for now. Any reason is in result_text."
+    " Don't file it again unless the user asks.",
     "too_much_effort": "This one task was too much effort."
     " Find another way, or ask for something simpler.",
 }

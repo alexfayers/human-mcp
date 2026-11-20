@@ -380,9 +380,6 @@ class Store:
             shutil.rmtree(folder, ignore_errors=True)
         return closed
 
-    def fail(self, task_id: str, reason: str) -> bool:
-        return self._close(task_id, "failed", reason)
-
     def decline(self, task_id: str, kind: DeclineKind, reason: str) -> bool:
         return self._close(task_id, "declined", reason, kind)
 

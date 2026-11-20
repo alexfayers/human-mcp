@@ -16,7 +16,7 @@ WithHuman = Literal["waiting", "pending"]
 OpenStatus = Literal[WithHuman, "needs_info"]
 Status = Literal[OpenStatus, "done", "failed", "declined", "cancelled", "expired"]
 Urgency = Literal["blocking", "whenever"]
-DeclineKind = Literal["cannot", "too_much_effort"]
+DeclineKind = Literal["cannot", "not_now", "too_much_effort"]
 Author = Literal["human", "agent"]
 
 MAX_STEPS = 3

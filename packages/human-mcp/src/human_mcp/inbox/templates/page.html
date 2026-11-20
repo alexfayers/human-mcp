@@ -12,14 +12,15 @@
 </head>
 <body hx-ext="sse, morph">
 <main>
-<div id="inbox" sse-connect="/events" sse-swap="inbox" hx-swap="morph:innerHTML">
-{% include "inbox.html" %}
-</div>
-<footer>
+<nav class="top">
+  <a class="quiet" href="#">Tasks</a>
   <a class="quiet" href="#recent">Recent</a>
   <a class="quiet" href="#capabilities">What you can do</a>
   <button id="enable-notifications" class="quiet" hidden>Turn on notifications</button>
-</footer>
+</nav>
+<div id="inbox" sse-connect="/events" sse-swap="inbox" hx-swap="morph:innerHTML">
+{% include "inbox.html" %}
+</div>
 </main>
 </body>
 </html>

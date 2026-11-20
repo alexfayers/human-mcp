@@ -1,5 +1,5 @@
 {% if field is sameas comments %}
-{% set name, required = "text", " required data-optional" %}
+{% set name, required = "text", " required" %}
 {% else %}
 {% set name, required = "field:" ~ field.name, "" if field.optional else " required" %}
 {% endif %}

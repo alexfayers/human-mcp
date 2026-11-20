@@ -32,7 +32,7 @@ Pause = Callable[[], Awaitable[None]]
 
 
 class Reply(BaseModel):
-    action: Literal["done", "failed", "ask", "cannot", "too_much_effort"]
+    action: Literal["done", "ask", "cannot", "not_now"]
     text: str = ""
     remember: bool = False
     secrets: Literal["mask", "send"] | None = None
@@ -149,8 +149,6 @@ def create_app(store: Store) -> Starlette:
         match reply.action:
             case "done":
                 closed = complete(task_id, form, text)
-            case "failed":
-                closed = store.fail(task_id, written(text))
             case "ask":
                 closed = store.ask(task_id, written(text))
             case decline_kind:

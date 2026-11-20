@@ -60,11 +60,11 @@ async def test_group_wakes_the_agent_once_every_task_is_answered(
 
     assert not (await agent("wait_for_human", task_id=group_id))["needs_agent"]
 
-    store.fail(third, "The build is broken")
+    store.decline(third, "not_now", "The build is broken")
     group = await agent("wait_for_human", task_id=group_id)
 
     assert (group["status"], group["needs_agent"]) == ("done", True)
-    assert [task["status"] for task in group["tasks"]] == ["done", "declined", "failed"]
+    assert [task["status"] for task in group["tasks"]] == ["done", "declined", "declined"]
 
 
 async def test_group_answered_as_it_goes_wakes_the_agent_for_each_answer(
@@ -120,5 +120,5 @@ async def test_inbox_shows_each_task_with_its_group_and_place_in_it(
 
     page = client.get("/").text
 
-    assert "Review PRs in example/shop · Review 3 PRs · 2 of 3" in page
+    assert '<div class="kind">Review 3 PRs · 2 of 3</div>' in page
     assert page.count("For the release") == 3

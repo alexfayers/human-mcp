@@ -41,7 +41,7 @@ async def test_follow_up_is_cancelled_when_the_task_it_follows_is_not_done(
     first, follow_up = await file_chain(agent)
     after_follow_up = await agent.request(after=follow_up)
 
-    reply(client, first, "failed", text="No access")
+    reply(client, first, "cannot", text="No access")
 
     for task_id in (follow_up, after_follow_up):
         task = await agent("get_human_task", task_id=task_id)

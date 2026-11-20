@@ -9,7 +9,7 @@
   {% endfor %}
 </div>
 <section class="panel" id="recent">
-  <header><h2>Recent</h2><a class="quiet" href="#">Back</a></header>
+  <header><h2>Recent</h2></header>
   <ul class="list">
     {% for task in recent %}
     <li><span>{{ task.title }}</span><span class="outcome">{{ task | outcome }}</span></li>
@@ -19,7 +19,7 @@
   </ul>
 </section>
 <section class="panel" id="capabilities">
-  <header><h2>What you can do</h2><a class="quiet" href="#">Back</a></header>
+  <header><h2>What you can do</h2></header>
   {% for heading, list in [("You can", capabilities.can), ("You can't", capabilities.cannot)] %}
   <h3>{{ heading }}</h3>
   <ul class="list">

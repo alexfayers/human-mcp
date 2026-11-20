@@ -180,7 +180,7 @@ async def test_agent_can_cancel_a_pending_task(store: Store, agent: Agent) -> No
     assert (await agent("cancel_human_task", task_id=task_id))["status"] == "cancelled"
 
 
-@pytest.mark.parametrize("kind", ["cannot", "too_much_effort"])
+@pytest.mark.parametrize("kind", ["cannot", "not_now", "too_much_effort"])
 async def test_declined_task_tells_the_agent_not_to_ask_again(
     store: Store, agent: Agent, kind: DeclineKind
 ) -> None:

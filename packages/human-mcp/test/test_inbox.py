@@ -148,13 +148,15 @@ async def test_human_remembers_a_new_capability_on_completion(
     assert 'name="remember"' not in client.get("/").text
 
 
-async def test_agent_learns_the_task_was_too_much_effort(client: TestClient, agent: Agent) -> None:
+async def test_human_can_skip_a_task_for_now_without_a_reason(
+    client: TestClient, agent: Agent
+) -> None:
     task_id = await agent.request()
 
-    reply(client, task_id, "too_much_effort", text="Query the logs instead")
+    assert reply(client, task_id, "not_now") == 200
 
     result = await agent("wait_for_human", task_id=task_id)
-    assert (result["status"], result["decline_kind"]) == ("declined", "too_much_effort")
+    assert (result["status"], result["decline_kind"]) == ("declined", "not_now")
 
 
 async def test_human_edits_capabilities_by_hand(client: TestClient, agent: Agent) -> None:
@@ -243,7 +245,7 @@ async def test_agent_route_waits_for_the_task(
     assert client.get(f"{route}?wait=nan").status_code == 400
 
 
-@pytest.mark.parametrize("action", ["done", "failed", "ask"])
+@pytest.mark.parametrize("action", ["done", "ask"])
 async def test_human_cannot_send_an_empty_answer(
     client: TestClient, agent: Agent, action: str
 ) -> None:
@@ -281,7 +283,7 @@ async def test_inbox_asks_for_each_form_field(client: TestClient, agent: Agent) 
     assert '<input type="number" step="any" name="field:count" required>' in page
     assert '<input type="text" name="field:note">' in page
     assert "<span>Comments<small>optional</small></span>" in page
-    assert 'placeholder="Needed to fail or ask the agent"' in page
+    assert 'placeholder="Needed to send to the agent"' in page
 
 
 async def test_agents_comment_field_takes_the_place_of_the_comment_box(
@@ -291,10 +293,7 @@ async def test_agents_comment_field_takes_the_place_of_the_comment_box(
 
     page = client.get("/").text
     assert page.count("<textarea") == 1
-    assert (
-        '<textarea name="text" required data-optional'
-        ' placeholder="Needed to fail or ask the agent">'
-    ) in page
+    assert ('<textarea name="text" required placeholder="Needed to send to the agent">') in page
 
 
 async def test_agent_gets_the_answers_to_its_form(client: TestClient, agent: Agent) -> None:
@@ -313,18 +312,18 @@ async def test_agent_gets_the_answers_to_its_form(client: TestClient, agent: Age
     }
 
 
-async def test_comment_field_holds_the_comment_or_the_reason_it_failed(
+async def test_comment_field_holds_the_comment_or_the_reason_it_was_skipped(
     client: TestClient, agent: Agent
 ) -> None:
     form = [FORM[0], COMMENTS]
-    answered, failed = [await agent.request(needed=None, fields=form) for _ in range(2)]
+    answered, skipped = [await agent.request(needed=None, fields=form) for _ in range(2)]
 
     reply(client, answered, "done", text="Looks fine", **{"field:loads": "yes"})
-    reply(client, failed, "failed", text="The page is down")
+    reply(client, skipped, "not_now", text="The page is down")
 
     done = await agent("get_human_task", task_id=answered)
     assert (done["answers"]["comments"], done["result_text"]) == ("Looks fine", "")
-    assert (await agent("get_human_task", task_id=failed))["result_text"] == "The page is down"
+    assert (await agent("get_human_task", task_id=skipped))["result_text"] == "The page is down"
 
 
 @pytest.mark.parametrize(
