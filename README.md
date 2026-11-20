@@ -65,6 +65,7 @@ When you need something you can't do yourself, like a command or query you lack 
 | `get_human_task` | Reads a task. |
 | `wait_for_human` | Waits for you to answer. |
 | `reply_to_human` | Answers your question on a task. |
+| `revise_human_task` | Changes a task you sent back. |
 | `cancel_human_task` | Withdraws a task. |
 
 A task can ask for typed answers with `fields`, hold several similar tasks with `items`, and wait for an earlier task with `after`.

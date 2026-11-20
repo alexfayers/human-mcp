@@ -150,6 +150,7 @@ def test_claude_hook_watches_every_tool_that_leaves_a_task_with_the_human() -> N
 
     assert matcher.fullmatch(prefix + "request_human")
     assert matcher.fullmatch(prefix + "reply_to_human")
+    assert matcher.fullmatch(prefix + "revise_human_task")
     assert matcher.fullmatch(prefix + "get_human_task")
     assert not matcher.fullmatch(prefix + "wait_for_human")
 

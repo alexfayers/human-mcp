@@ -187,6 +187,27 @@ async def test_human_and_agent_talk_before_the_task_is_done(
     assert "The agent answered" in page
 
 
+async def test_agent_changes_the_task_the_human_sent_back(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+    reply(client, task_id, "ask", text="Make it a yes or no")
+
+    revised = await agent(
+        "revise_human_task",
+        task_id=task_id,
+        text="Now a yes or no",
+        title="Is the error rate under 1%?",
+        fields=[FORM[0]],
+    )
+
+    page = client.get("/").text
+    assert (revised["id"], revised["status"]) == (task_id, "pending")
+    assert "Is the error rate under 1%?" in page and 'name="field:loads"' in page
+    assert (
+        '<li class="human">Make it a yes or no</li><li class="agent">Now a yes or no</li>' in page
+    )
+    assert await agent.refused("revise_human_task", task_id=task_id, text="Again")
+
+
 async def test_inbox_shows_when_the_agent_has_read_the_question(
     client: TestClient, agent: Agent
 ) -> None:

@@ -391,11 +391,20 @@ class Store:
     def ask(self, task_id: str, question: str) -> bool:
         return self._talk(task_id, "human", question, before="pending", after="needs_info")
 
-    def reply(self, task_id: str, answer: str) -> bool:
-        return self._talk(task_id, "agent", answer, before="needs_info", after="pending")
+    def reply(self, task_id: str, answer: str, **changes: Any) -> bool:
+        return self._talk(
+            task_id, "agent", answer, before="needs_info", after="pending", changes=changes
+        )
 
     def _talk(
-        self, task_id: str, author: Author, text: str, *, before: Status, after: Status
+        self,
+        task_id: str,
+        author: Author,
+        text: str,
+        *,
+        before: Status,
+        after: Status,
+        changes: dict[str, Any] | None = None,
     ) -> bool:
         now = self._clock()
         with self._sessions.begin() as session:
@@ -404,6 +413,8 @@ class Store:
                 select(TaskRecord).where(TaskRecord.id == task_id, TaskRecord.status == before)
             )
             if task:
+                for name, value in (changes or {}).items():
+                    setattr(task, name, value)
                 task.status, task.updated_at = after, now
                 task.messages.append(MessageRecord(author=author, text=text, created_at=now))
             return task is not None

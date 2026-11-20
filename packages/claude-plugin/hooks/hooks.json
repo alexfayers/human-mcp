@@ -18,7 +18,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp__.*__(request_human|reply_to_human|get_human_task)",
+        "matcher": "mcp__.*__(request_human|reply_to_human|revise_human_task|get_human_task)",
         "hooks": [
           {
             "type": "command",

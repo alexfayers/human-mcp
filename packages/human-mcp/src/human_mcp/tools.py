@@ -2,7 +2,7 @@ import inspect
 import mimetypes
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 from mcp.server.mcpserver import Context, Image, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
@@ -160,7 +160,8 @@ class HumanTools:
     ) -> TaskResult:
         """Wait a while for the human to finish a task. Call again while it is pending.
 
-        If the human asks a question (status needs_info), answer with reply_to_human.
+        If the human asks a question (status needs_info), answer with reply_to_human, or
+        change the task with revise_human_task.
         """
         waited = 0.0
         while True:
@@ -175,11 +176,35 @@ class HumanTools:
     def reply_to_human(self, task_id: str, text: str) -> TaskResult:
         """Answer the human's question on a task, in a sentence or two.
 
-        Don't repeat the steps. If they ask you to change a draft, cancel the task and file
-        a new one. Returns the group if the task is in one.
+        Don't repeat the steps. If they ask for changes, use revise_human_task.
+        Returns the group if the task is in one.
         """
+        return self._reply(task_id, text)
+
+    def revise_human_task(
+        self,
+        task_id: str,
+        text: str,
+        title: Title | None = None,
+        steps: Steps | None = None,
+        needed: Note | None = None,
+        fields: Form | None = None,
+    ) -> TaskResult:
+        """Change a task the human sent back, and say what changed in a sentence.
+
+        Pass only what changes. The task keeps its id and its messages. Returns the group if
+        the task is in one.
+        """
+        changes: dict[str, Any] = {"title": title, "steps": steps, "needed": needed}
+        if fields is not None:
+            changes["fields"] = [field.model_dump(mode="json") for field in fields]
+        return self._reply(
+            task_id, text, **{name: value for name, value in changes.items() if value is not None}
+        )
+
+    def _reply(self, task_id: str, text: str, **changes: Any) -> CallToolResult:
         task = found(task_id, self._store.task(task_id))
-        if not self._store.reply(task_id, text):
+        if not self._store.reply(task_id, text, **changes):
             raise ToolError(f"Task {task_id!r} has no question to answer.")
         return self.get_human_task(task.group_id or task_id)
 
@@ -263,6 +288,7 @@ def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:
         tools.get_human_task,
         tools.wait_for_human,
         tools.reply_to_human,
+        tools.revise_human_task,
         tools.cancel_human_task,
     ):
         server.add_tool(tool, description=f"{WHEN_TO_USE}\n\n{inspect.getdoc(tool)}")
