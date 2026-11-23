@@ -62,6 +62,12 @@ def short_scripts(steps: str) -> str:
     return steps
 
 
+def usable_name(name: str) -> str:
+    if not any(character.isalnum() for character in name):
+        raise ValueError("needs a letter or digit")
+    return name
+
+
 def distinct[T](values: list[T]) -> list[T]:
     if len(set(values)) < len(values):
         raise ValueError("must all be different")
@@ -75,6 +81,7 @@ Label = Annotated[str, words(60)]
 CapabilityName = Annotated[
     str,
     words(60),
+    AfterValidator(usable_name),
     Field(
         description="The kind of work and its scope, never one instance:"
         ' "Review PRs in owner/repo", not "Review PR 3".'

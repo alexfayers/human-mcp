@@ -18,7 +18,7 @@
     {% for value, text in field.choices %}<option value="{{ value }}">{{ text }}</option>{% endfor %}
   </select>
   {% elif field.kind == "long_text" %}
-  {{ comment_box(name, required, field is sameas comments and reason_hint) }}
+  {{ comment_box(name, required, field is sameas comments) }}
   {% elif field.kind == "file" %}
   {{ attach(name, "Choose file", required) }}
   {% elif field.kind == "number" %}

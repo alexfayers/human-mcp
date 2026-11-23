@@ -28,6 +28,7 @@ from human_mcp.models import (
 from human_mcp.report import notes
 from human_mcp.store import Store
 
+TOKEN_AND_CWD = "Call list_human_capabilities with your cwd and pass its token to request_human."
 WHEN_TO_USE = (
     "When you need something only the human can do, like a command or query you lack"
     " access to, a UI check, a login refresh or their judgement on a result, ask the"
@@ -97,7 +98,7 @@ class HumanTools:
         """Give the human a task you can't do yourself.
 
         Pick a capability from list_human_capabilities, or name a new one, and follow its
-        notes. Pass that call's token and your cwd. Give the user the receipt's inbox_url,
+        notes. TOKEN_AND_CWD Give the user the receipt's inbox_url,
         not its id.
         Keep it short. The title says what to do. Add steps only if they are not obvious:
         at most 3, with commands in ``` fences. Add why only if it is not obvious.
@@ -262,8 +263,7 @@ def inline(path: Path, max_bytes: int) -> TextContent | ImageContent | None:
 def instructions(wakes: bool) -> str:
     return (
         f"{WHEN_TO_USE}\n\n"
-        "First call list_human_capabilities with your cwd. Don't ask again for anything in"
-        " its pending list, and pass its token to request_human."
+        f"{TOKEN_AND_CWD} Don't ask again for anything in its pending list."
         " Don't ask the human to approve your own plan or to make a choice you can make."
         " Check the thing is still open before you file. Keep tasks short and in plain"
         " words. Name the ticket or PR it is for, and give exact URLs, accounts, filters"
@@ -272,6 +272,11 @@ def instructions(wakes: bool) -> str:
         f" {HOW_TO_WAIT[wakes]}"
         " A declined task says what to do next."
     )
+
+
+def describe(tool: Callable[..., object]) -> str:
+    doc = str(inspect.getdoc(tool)).replace("TOKEN_AND_CWD", TOKEN_AND_CWD)
+    return f"{WHEN_TO_USE}\n\n{doc}"
 
 
 STAMPED_TOOLS = ("list_human_capabilities", "request_human")
@@ -288,5 +293,5 @@ def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:
         tools.revise_human_task,
         tools.cancel_human_task,
     ):
-        server.add_tool(tool, description=f"{WHEN_TO_USE}\n\n{inspect.getdoc(tool)}")
+        server.add_tool(tool, description=describe(tool))
     return server

@@ -4,7 +4,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import anyio
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from sse_starlette import EventSourceResponse, ServerSentEvent
 from starlette.applications import Starlette
 from starlette.datastructures import FormData, UploadFile
@@ -18,7 +18,15 @@ from starlette.staticfiles import StaticFiles
 
 from human_mcp.config import HOST
 from human_mcp.inbox.view import FIELD_PREFIX, SECRETS, masked, render
-from human_mcp.models import Answer, DeclineKind, File, FormField, answers_model, comment_field
+from human_mcp.models import (
+    Answer,
+    CapabilityName,
+    DeclineKind,
+    File,
+    FormField,
+    answers_model,
+    comment_field,
+)
 from human_mcp.report import wake
 from human_mcp.store import Store, Upload
 
@@ -27,6 +35,7 @@ AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
 MAX_AGENT_WAIT_SECONDS = 60
 UPDATE_SECONDS = 1
 PING_SECONDS = 15
+CAPABILITY_NAME = TypeAdapter(CapabilityName)
 
 Endpoint = Callable[[Request], Awaitable[Response]]
 Write = Callable[[Request], Awaitable[Response | None]]
@@ -178,9 +187,10 @@ def create_app(store: Store) -> Starlette:
 
     async def add_capability(request: Request) -> None:
         form = await request.form()
-        summary = str(form.get("summary", ""))
-        if not any(character.isalnum() for character in summary):
-            raise HTTPException(400, "Describe what you can or can't do.")
+        try:
+            summary = CAPABILITY_NAME.validate_python(form.get("summary", ""))
+        except ValidationError as error:
+            raise HTTPException(400, "Describe what you can or can't do.") from error
         store.save_capability(summary, can=form.get("can") == "yes")
 
     async def note(request: Request) -> None:

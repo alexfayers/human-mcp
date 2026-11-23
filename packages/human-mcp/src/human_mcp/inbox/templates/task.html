@@ -1,7 +1,6 @@
 {% from "macros.html" import attach, comment_box %}
 {% set label, attention = task | state %}
 {% set comments = task.fields | comment_field %}
-{% set reason_hint = "Needed to send to the agent" %}
 <article class="task" id="{{ task.id }}" data-alert="{{ task.group_title or task.title }}" data-batch="{{ task.group_id or task.id }}">
   {% if queue.length > 1 %}
   <nav>
@@ -49,7 +48,7 @@
       {% set optional = task.fields or not task.needed %}
       <label class="field">
         {% if optional %}<span>Comments<small>optional</small></span>{% else %}<span>Your answer</span>{% endif %}
-        {{ comment_box("text", " required", optional and reason_hint) }}
+        {{ comment_box("text", " required", optional) }}
       </label>
       {% endif %}
       <div class="secrets" id="secrets-{{ task.id }}"></div>
@@ -57,8 +56,9 @@
         <button class="primary" name="action" value="done">Done</button>
         <button class="quiet" name="action" value="ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask a question or ask for changes"{% endif %}>Send to agent</button>
         <div class="end">
-          <button class="quiet" name="action" value="not_now" title="Skip it. The agent won't ask again.">Not now</button>
-          <button class="quiet" name="action" value="cannot" title="You can't do this kind of task.">Can't do this</button>
+          {% for kind, label, title in DECLINE_BUTTONS %}
+          <button class="quiet" name="action" value="{{ kind }}" title="{{ title | safe }}">{{ label | safe }}</button>
+          {% endfor %}
         </div>
       </div>
       <div class="options">

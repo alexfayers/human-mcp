@@ -5,10 +5,14 @@ from typing import Any
 from jinja2 import Environment, PackageLoader, select_autoescape
 from markupsafe import Markup, escape
 
-from human_mcp.models import FENCED, Answer, InboxTask, Task, comment_field
+from human_mcp.models import FENCED, Answer, DeclineKind, InboxTask, Task, comment_field
 
 MASK = "[masked]"
 FIELD_PREFIX = "field:"
+DECLINE_BUTTONS: list[tuple[DeclineKind, str, str]] = [
+    ("not_now", "Not now", "Skip it. The agent won't ask again."),
+    ("cannot", "Can't do this", "You can't do this kind of task."),
+]
 SEGMENTED_MAX_OPTIONS = 4
 SEGMENTED_MAX_LABEL = 16
 SECRETS = re.compile(
@@ -116,6 +120,7 @@ templates.filters |= {
     "segmented": segmented,
 }
 templates.globals["FIELD_PREFIX"] = FIELD_PREFIX
+templates.globals["DECLINE_BUTTONS"] = DECLINE_BUTTONS
 
 
 def render(template: str, **context: Any) -> str:

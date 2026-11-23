@@ -137,6 +137,13 @@ async def test_agents_see_the_limits_in_the_tool_schema(agent: Agent) -> None:
     assert "3 steps" in properties["steps"]["description"]
 
 
+async def test_capability_name_without_a_letter_or_digit_is_rejected(agent: Agent) -> None:
+    error = await agent.refused(
+        "request_human", **TASK | {"capability": "?!", "token": await agent.token()}
+    )
+    assert "capability" in error
+
+
 @pytest.mark.parametrize(
     "form",
     [

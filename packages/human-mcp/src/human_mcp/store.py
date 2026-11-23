@@ -491,7 +491,8 @@ class Store:
             return None
         tasks = [self._model(Task, task) for task in group.tasks]
         needs_agent = not any(task.open for task in group.tasks) or any(
-            task.status == "needs_info" or (group.as_answered and not task.open and task.unread)
+            task.needs_agent
+            and (task.status == "needs_info" or (group.as_answered and task.unread))
             for task in group.tasks
         )
         return self._model(

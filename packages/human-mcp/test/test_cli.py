@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from human_mcp.cli import (
+    WAKE_EXIT_CODE,
     add_on_details,
     agent_task_url,
     ensure_inbox,
@@ -257,4 +258,5 @@ def test_add_ons_learn_the_steering_text_and_which_tools_take_the_session() -> N
     assert add_on_details() == {
         "instructions": instructions(wakes=True),
         "stamped_tools": ["list_human_capabilities", "request_human"],
+        "wake_exit_code": WAKE_EXIT_CODE,
     }

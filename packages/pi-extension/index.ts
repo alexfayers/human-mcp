@@ -7,12 +7,11 @@ const NAME = "human-mcp";
 const SERVER = "human";
 const TOOL_PREFIX = `mcp__${SERVER}__`;
 const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "uvx human-mcp").split(" ");
-const WAKE_EXIT_CODE = 2;
 
-type AddOnDetails = { instructions: string; stamped_tools: string[] };
+type AddOnDetails = { instructions: string; stamped_tools: string[]; wake_exit_code: number };
 type McpResult = { structuredContent?: { structuredContent?: { id?: string } } };
 
-function watch(result: unknown, signal: AbortSignal): Promise<string | undefined> {
+function watch(result: unknown, wakeExitCode: number, signal: AbortSignal): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		const child = spawn(COMMAND, [...ARGS, "watch"], { detached: true, stdio: ["pipe", "ignore", "pipe"] });
 		const stop = () => {
@@ -27,7 +26,7 @@ function watch(result: unknown, signal: AbortSignal): Promise<string | undefined
 		child.on("error", () => resolve(undefined));
 		child.on("close", (code) => {
 			signal.removeEventListener("abort", stop);
-			resolve(code === WAKE_EXIT_CODE ? wake.trim() : undefined);
+			resolve(code === wakeExitCode ? wake.trim() : undefined);
 		});
 		child.stdin.end(JSON.stringify({ tool_response: result }));
 	});
@@ -46,10 +45,11 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	async function wakeWhenAnswered(taskId: string, result: unknown) {
+		if (!details) return;
 		stopWatching(taskId);
 		const controller = new AbortController();
 		watches.set(taskId, controller);
-		const wake = await watch(result, controller.signal);
+		const wake = await watch(result, details.wake_exit_code, controller.signal);
 		if (watches.get(taskId) !== controller) return;
 		watches.delete(taskId);
 		if (wake)
@@ -62,7 +62,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		const described = await pi.exec(COMMAND, [...ARGS, "describe"]);
 		if (described.code === 0) details = JSON.parse(described.stdout) as AddOnDetails;
-		else ctx.ui.notify(`${NAME}: describe failed, so tasks will not wake the agent. ${described.stderr}`, "warning");
+		else ctx.ui.notify(`${NAME}: describe failed, so the agent gets no human-mcp instructions, tool calls are not stamped with the session and answers will not wake it. ${described.stderr}`, "warning");
 	});
 
 	pi.on("before_agent_start", (event) => {

@@ -89,7 +89,11 @@ def agent_task_url(config: Config, task_id: str) -> str:
 
 
 def add_on_details() -> dict[str, object]:
-    return {"instructions": instructions(wakes=True), "stamped_tools": list(STAMPED_TOOLS)}
+    return {
+        "instructions": instructions(wakes=True),
+        "stamped_tools": list(STAMPED_TOOLS),
+        "wake_exit_code": WAKE_EXIT_CODE,
+    }
 
 
 def session_ended() -> Ended:
