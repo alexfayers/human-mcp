@@ -2,7 +2,7 @@ import inspect
 import mimetypes
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, NoReturn
 
 from mcp.server.mcpserver import Context, Image, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
@@ -20,14 +20,13 @@ from human_mcp.models import (
     Session,
     Steps,
     Task,
+    TaskChanges,
     TaskRequest,
     Title,
     Urgency,
 )
-from human_mcp.report import guidance
-from human_mcp.store import Store, capability_id
-
-PROGRESS_SECONDS = 15
+from human_mcp.report import notes
+from human_mcp.store import Store
 
 WHEN_TO_USE = (
     "When you need something only the human can do, like a command or query you lack"
@@ -162,26 +161,21 @@ class HumanTools:
         task_id: str,
         report_progress: Annotated[Progress | None, Resolve(progress_reporter)] = None,
     ) -> TaskResult:
-        """Wait a while for the human to finish a task. Call again while it is pending.
+        """Wait a while for the human to finish a task. Call again while it is pending."""
+        total = self._config.wait_seconds
 
-        If the human asks a question (status needs_info), answer with reply_to_human, or
-        change the task with revise_human_task.
-        """
-        waited = 0.0
-        while True:
-            part = min(PROGRESS_SECONDS, self._config.wait_seconds - waited)
-            task = found(task_id, await self._store.wait_until_needs_agent(task_id, part))
-            waited += part
-            if task.needs_agent or waited >= self._config.wait_seconds:
-                return self._result(task)
+        async def progress(waited: float) -> None:
             if report_progress:
-                await report_progress(waited, self._config.wait_seconds)
+                await report_progress(waited, total)
+
+        return self._result(
+            found(task_id, await self._store.wait_until_needs_agent(task_id, total, progress))
+        )
 
     def reply_to_human(self, task_id: str, text: str) -> TaskResult:
         """Answer the human's question on a task, in a sentence or two.
 
-        Don't repeat the steps. If they ask for changes, use revise_human_task.
-        Returns the group if the task is in one.
+        Don't repeat the steps. Returns the group if the task is in one.
         """
         return self._reply(task_id, text)
 
@@ -199,16 +193,12 @@ class HumanTools:
         Pass only what changes. The task keeps its id and its messages. Returns the group if
         the task is in one.
         """
-        changes: dict[str, Any] = {"title": title, "steps": steps, "needed": needed}
-        if fields is not None:
-            changes["fields"] = [field.model_dump(mode="json") for field in fields]
-        return self._reply(
-            task_id, text, **{name: value for name, value in changes.items() if value is not None}
-        )
+        changes = TaskChanges(title=title, steps=steps, needed=needed, fields=fields)
+        return self._reply(task_id, text, changes)
 
-    def _reply(self, task_id: str, text: str, **changes: Any) -> CallToolResult:
+    def _reply(self, task_id: str, text: str, changes: TaskChanges | None = None) -> CallToolResult:
         task = found(task_id, self._store.task(task_id))
-        if not self._store.reply(task_id, text, **changes):
+        if not self._store.reply(task_id, text, changes):
             raise ToolError(f"Task {task_id!r} has no question to answer.")
         return self.get_human_task(task.group_id or task_id)
 
@@ -229,7 +219,7 @@ class HumanTools:
             content=[
                 TextContent(type="text", text=task.model_dump_json()),
                 *attachments,
-                *(TextContent(type="text", text=text) for text in guidance(task)),
+                *(TextContent(type="text", text=text) for text in notes(task)),
             ],
             structured_content=task.model_dump(mode="json"),
         )
@@ -240,9 +230,7 @@ def checked_capability(
 ) -> Capability | None:
     if token != capabilities.token:
         rejected("Missing or stale token. Use the new one below.", capabilities)
-    key = capability_id(name)
-    saved = capabilities.can + capabilities.cannot
-    capability = next((each for each in saved if each.id == key), None)
+    capability = capabilities.saved(name)
     if capability in capabilities.cannot:
         rejected(f"The human cannot do {name!r}.", capabilities)
     return capability
@@ -284,6 +272,9 @@ def instructions(wakes: bool) -> str:
         f" {HOW_TO_WAIT[wakes]}"
         " A declined task says what to do next."
     )
+
+
+STAMPED_TOOLS = ("list_human_capabilities", "request_human")
 
 
 def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:

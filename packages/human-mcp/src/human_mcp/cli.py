@@ -13,9 +13,9 @@ from typing import Any
 import uvicorn
 
 from human_mcp.config import HOST, Config, load_config, private_data_dir
-from human_mcp.inbox.app import MAX_AGENT_WAIT_SECONDS, create_app
+from human_mcp.inbox.app import AGENT_TASK_PATH, MAX_AGENT_WAIT_SECONDS, create_app
 from human_mcp.store import Store
-from human_mcp.tools import HumanTools, Notify, create_server, instructions
+from human_mcp.tools import STAMPED_TOOLS, HumanTools, Notify, create_server, instructions
 
 SERVE = [sys.executable, "-m", "human_mcp.cli", "serve"]
 INBOX_LOG = "inbox.log"
@@ -70,7 +70,7 @@ def handed_task_id(value: object) -> str | None:
         except json.JSONDecodeError:
             return None
     if isinstance(value, dict):
-        if {"id", "status"} <= value.keys():
+        if {"id", "status", "needs_agent"} <= value.keys():
             return None if value.get("needs_agent") else str(value["id"])
         value = list(value.values())
     if isinstance(value, list):
@@ -84,14 +84,12 @@ def fetch_json(url: str) -> Any:
 
 
 def agent_task_url(config: Config, task_id: str) -> str:
-    return f"{config.base_url}/api/agent/tasks/{task_id}?wait={MAX_AGENT_WAIT_SECONDS}"
+    path = AGENT_TASK_PATH.format(task_id=task_id)
+    return f"{config.base_url}{path}?wait={MAX_AGENT_WAIT_SECONDS}"
 
 
-def add_on_details(config: Config) -> dict[str, str]:
-    return {
-        "instructions": instructions(wakes=True),
-        "task_url": agent_task_url(config, "{id}"),
-    }
+def add_on_details() -> dict[str, object]:
+    return {"instructions": instructions(wakes=True), "stamped_tools": list(STAMPED_TOOLS)}
 
 
 def session_ended() -> Ended:
@@ -155,10 +153,12 @@ def watch(config: Config) -> None:
 
 
 def describe(config: Config) -> None:
-    print(json.dumps(add_on_details(config)))
+    print(json.dumps(add_on_details()))
 
 
-def stamped(hook: Mapping[str, Any]) -> dict[str, Any]:
+def stamped(hook: Mapping[str, Any]) -> dict[str, Any] | None:
+    if hook["tool_name"].rpartition("__")[2] not in STAMPED_TOOLS:
+        return None
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -169,14 +169,15 @@ def stamped(hook: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def stamp(config: Config) -> None:
-    print(json.dumps(stamped(json.load(sys.stdin))))
+    if output := stamped(json.load(sys.stdin)):
+        print(json.dumps(output))
 
 
 COMMANDS = {
     "serve": (serve, "run the inbox daemon"),
     "stdio": (stdio, "serve the tools over stdio, starting the inbox if needed"),
     "watch": (watch, "wake the agent when the task in a hook payload needs it"),
-    "describe": (describe, "print the steering text and task URL as JSON"),
+    "describe": (describe, "print the steering text and stamped tools as JSON"),
     "stamp": (stamp, "add the session to a tool call in a PreToolUse hook payload"),
 }
 

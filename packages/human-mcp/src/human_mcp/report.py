@@ -7,8 +7,6 @@ DECLINED: dict[DeclineKind, str] = {
     " A new request from the user starts over.",
     "not_now": "The human skipped this task for now. Any reason is in result_text."
     " Don't file it again unless the user asks.",
-    "too_much_effort": "This one task was too much effort."
-    " Find another way, or ask for something simpler.",
 }
 FILES_INLINE = "get_human_task returns the attached files inline."
 NEXT_STEP: dict[Status, str] = {
@@ -18,8 +16,9 @@ NEXT_STEP: dict[Status, str] = {
 }
 
 
-def guidance(task: Task) -> list[str]:
-    return [DECLINED[kind] for kind in task.decline_kinds]
+def notes(task: Task) -> list[str]:
+    next_step = NEXT_STEP.get(task.status) if task.needs_agent else None
+    return [DECLINED[kind] for kind in task.decline_kinds] + ([next_step] if next_step else [])
 
 
 def wake(task: Task) -> str:
@@ -27,8 +26,7 @@ def wake(task: Task) -> str:
     lines = [
         f"Human task {task.id} is now {task.status}:",
         task.model_dump_json(),
-        *guidance(task),
         FILES_INLINE if task.files_in_tasks else "",
-        NEXT_STEP.get(task.status, ""),
+        *notes(task),
     ]
     return "\n".join(filter(None, lines))

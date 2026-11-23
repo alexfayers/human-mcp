@@ -4,13 +4,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import INBOX_URL, TASK, Agent, Clock, connect
+from conftest import INBOX_URL, TASK, Agent, Clock, connect, notified
 from mcp.types import TextContent
 
 from human_mcp.cli import command_notifier
 from human_mcp.config import Config
 from human_mcp.models import Capability, DeclineKind
-from human_mcp.report import DECLINED
+from human_mcp.report import DECLINED, NEXT_STEP
 from human_mcp.store import Store
 from human_mcp.tools import HumanTools, create_server
 
@@ -180,7 +180,7 @@ async def test_agent_can_cancel_a_pending_task(store: Store, agent: Agent) -> No
     assert (await agent("cancel_human_task", task_id=task_id))["status"] == "cancelled"
 
 
-@pytest.mark.parametrize("kind", ["cannot", "not_now", "too_much_effort"])
+@pytest.mark.parametrize("kind", ["cannot", "not_now"])
 async def test_declined_task_tells_the_agent_not_to_ask_again(
     store: Store, agent: Agent, kind: DeclineKind
 ) -> None:
@@ -203,6 +203,15 @@ async def test_wait_returns_at_once_when_the_task_is_finished(agent: Agent, cloc
 
     assert (await agent("wait_for_human", task_id=task_id))["status"] == "cancelled"
     assert clock.now == 0
+
+
+async def test_wait_ends_with_the_next_step_when_the_human_asks(store: Store, agent: Agent) -> None:
+    task_id = await agent.request()
+    store.ask(task_id, "Which region?")
+
+    result = await agent.call("wait_for_human", task_id=task_id)
+
+    assert result.content[-1] == TextContent(type="text", text=NEXT_STEP["needs_info"])
 
 
 async def test_wait_gives_up_while_the_human_is_still_working(agent: Agent, clock: Clock) -> None:
@@ -229,13 +238,7 @@ async def test_wait_returns_when_the_task_expires(agent: Agent, clock: Clock) ->
 
 
 async def test_human_is_notified_with_the_task_link(store: Store) -> None:
-    commands: list[list[str]] = []
-    notify = command_notifier(
-        lambda: Config(notify_command=["notify-send", "Task: {title}", "{url}"]),
-        run=commands.append,
-    )
-
-    async with connect(HumanTools(store, Config(), notify)) as agent:
+    async with notified(store, "notify-send", "Task: {title}", "{url}") as (agent, commands):
         receipt = await agent("request_human", **TASK | {"token": await agent.token()})
 
     assert receipt["inbox_url"] == f"{INBOX_URL}#{receipt['id']}"
@@ -395,4 +398,29 @@ async def test_store_keeps_the_data_of_a_database_built_with_raw_sql(
     assert [pending.id for pending in store.capabilities(cwd="~/shop").pending] == [
         "reviews",
         "asked",
+    ]
+
+
+async def test_store_renames_outcomes_an_older_version_wrote(tmp_path: Path, clock: Clock) -> None:
+    older = sqlite3.connect(tmp_path / "human.db")
+    for table in RAW_SQL_SCHEMA:
+        older.execute(table)
+    for task_id, status, decline_kind in [
+        ("failed", "failed", None),
+        ("effort", "declined", "too_much_effort"),
+        ("cannot", "declined", "cannot"),
+    ]:
+        older.execute(
+            "INSERT INTO tasks VALUES (?, 'ada', 'Old', '', 'x', NULL, 'blocking', NULL, NULL,"
+            " NULL, NULL, ?, ?, NULL, 0, 0, 9e9, NULL, NULL, '[]', NULL, NULL, '', NULL)",
+            (task_id, status, decline_kind),
+        )
+    older.commit()
+    store = Store(tmp_path, human="ada", clock=clock, sleep=clock.sleep)
+
+    outcomes = [store.task(task_id) for task_id in ("failed", "effort", "cannot")]
+    assert [(task.status, task.decline_kind) for task in outcomes if task] == [
+        ("declined", "cannot"),
+        ("declined", "not_now"),
+        ("declined", "cannot"),
     ]

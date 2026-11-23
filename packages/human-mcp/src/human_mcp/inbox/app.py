@@ -16,23 +16,25 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from human_mcp.inbox.view import SECRETS, masked, render
-from human_mcp.models import Answer, File, FormField, answers_model, comment_field
+from human_mcp.config import HOST
+from human_mcp.inbox.view import FIELD_PREFIX, SECRETS, masked, render
+from human_mcp.models import Answer, DeclineKind, File, FormField, answers_model, comment_field
 from human_mcp.report import wake
 from human_mcp.store import Store, Upload
 
-FIELD_PREFIX = "field:"
-LOCAL_HOSTS = ["127.0.0.1", "localhost"]
+LOCAL_HOSTS = [HOST, "localhost"]
+AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
 MAX_AGENT_WAIT_SECONDS = 60
 UPDATE_SECONDS = 1
 PING_SECONDS = 15
 
 Endpoint = Callable[[Request], Awaitable[Response]]
+Write = Callable[[Request], Awaitable[Response | None]]
 Pause = Callable[[], Awaitable[None]]
 
 
 class Reply(BaseModel):
-    action: Literal["done", "ask", "cannot", "not_now"]
+    action: Literal["done", "ask"] | DeclineKind
     text: str = ""
     remember: bool = False
     secrets: Literal["mask", "send"] | None = None
@@ -126,6 +128,12 @@ def create_app(store: Store) -> Starlette:
     def render_inbox(template: str = "inbox.html") -> str:
         return render(template, tasks=store.inbox(), capabilities=store.capabilities())
 
+    def write(endpoint: Write) -> Endpoint:
+        async def rerendered(request: Request) -> Response:
+            return await endpoint(request) or HTMLResponse(render_inbox())
+
+        return same_site_only(rerendered)
+
     async def page(request: Request) -> Response:
         return HTMLResponse(render_inbox("page.html"))
 
@@ -134,7 +142,7 @@ def create_app(store: Store) -> Starlette:
         stream = (ServerSentEvent(inbox, event="inbox") async for inbox in changes)
         return EventSourceResponse(stream, ping=PING_SECONDS, headers={"X-Accel-Buffering": "no"})
 
-    async def act(request: Request) -> Response:
+    async def act(request: Request) -> Response | None:
         task_id = request.path_params["task_id"]
         form = await request.form()
         try:
@@ -157,7 +165,7 @@ def create_app(store: Store) -> Starlette:
             raise HTTPException(409, "This task is no longer open.")
         if reply.remember:
             store.remember(task_id)
-        return HTMLResponse(render_inbox())
+        return None
 
     def complete(task_id: str, form: FormData, text: str) -> bool:
         files = uploads(form)
@@ -168,24 +176,21 @@ def create_app(store: Store) -> Starlette:
         values, field_files = answers(fields, form, comments, text)
         return store.complete(task_id, "" if comments else text, files + field_files, values)
 
-    async def add_capability(request: Request) -> Response:
+    async def add_capability(request: Request) -> None:
         form = await request.form()
         summary = str(form.get("summary", ""))
         if not any(character.isalnum() for character in summary):
             raise HTTPException(400, "Describe what you can or can't do.")
         store.save_capability(summary, can=form.get("can") == "yes")
-        return HTMLResponse(render_inbox())
 
-    async def note(request: Request) -> Response:
+    async def note(request: Request) -> None:
         form = await request.form()
         store.note_capability(
             request.path_params["capability_id"], str(form.get("notes", "")).strip()
         )
-        return HTMLResponse(render_inbox())
 
-    async def forget(request: Request) -> Response:
+    async def forget(request: Request) -> None:
         store.remove_capability(request.path_params["capability_id"])
-        return HTMLResponse(render_inbox())
 
     async def agent_task(request: Request) -> Response:
         task = await store.wait_until_needs_agent(
@@ -203,11 +208,11 @@ def create_app(store: Store) -> Starlette:
             Route("/health", health),
             Route("/", page),
             Route("/events", events),
-            Route("/tasks/{task_id}", same_site_only(act), methods=["POST"]),
-            Route("/capabilities", same_site_only(add_capability), methods=["POST"]),
-            Route("/capabilities/{capability_id}", same_site_only(forget), methods=["DELETE"]),
-            Route("/capabilities/{capability_id}/notes", same_site_only(note), methods=["POST"]),
-            Route("/api/agent/tasks/{task_id}", agent_task),
+            Route("/tasks/{task_id}", write(act), methods=["POST"]),
+            Route("/capabilities", write(add_capability), methods=["POST"]),
+            Route("/capabilities/{capability_id}", write(forget), methods=["DELETE"]),
+            Route("/capabilities/{capability_id}/notes", write(note), methods=["POST"]),
+            Route(AGENT_TASK_PATH, agent_task),
             Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
         ],
         middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)],

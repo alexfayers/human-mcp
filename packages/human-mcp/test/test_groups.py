@@ -1,13 +1,10 @@
 from typing import Any
 
 import pytest
-from conftest import INBOX_URL, Agent, Clock, connect
+from conftest import INBOX_URL, Agent, Clock, notified
 from starlette.testclient import TestClient
 
-from human_mcp.cli import command_notifier
-from human_mcp.config import Config
 from human_mcp.store import Store
-from human_mcp.tools import HumanTools
 
 pytestmark = pytest.mark.anyio
 
@@ -102,12 +99,7 @@ async def test_agent_withdraws_a_whole_group(store: Store, agent: Agent) -> None
 
 
 async def test_human_is_alerted_once_for_a_group(store: Store) -> None:
-    commands: list[list[str]] = []
-    notify = command_notifier(
-        lambda: Config(notify_command=["notify-send", "{title}", "{url}"]), run=commands.append
-    )
-
-    async with connect(HumanTools(store, Config(), notify)) as agent:
+    async with notified(store, "notify-send", "{title}", "{url}") as (agent, commands):
         _, (first, _, _) = await file_reviews(agent)
 
     assert commands == [["notify-send", "Review 3 PRs", f"{INBOX_URL}#{first}"]]

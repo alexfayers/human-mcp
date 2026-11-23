@@ -23,7 +23,7 @@ From a checkout of this repo:
 pi install ./packages/pi-extension
 ```
 
-The extension also wakes the agent when you finish a task.
+The extension also wakes the agent when you finish a task. It waits with `human-mcp watch`, run through the same command as the server.
 
 ### Codex
 
@@ -93,10 +93,10 @@ Under "What you can do", add a note to a capability, like "I can't paste". Agent
 ## Writing an add-on
 
 - If the add-on wakes the agent, start the server with `HUMAN_MCP_WAKES=1`. Agents then end their turn after filing a task, instead of calling `wait_for_human`.
-- Pass the agent's `session` to `list_human_capabilities` and `request_human`, and its name as `session_label` to `request_human`. The inbox shows it, and `pending` lists only that session's tasks. Without a session, `pending` matches on `cwd`. The Claude plugin does this with a `PreToolUse` hook that runs `human-mcp stamp`.
-- `human-mcp describe` prints JSON with `instructions`, the steering text for an add-on that wakes the agent, and `task_url`, with an `{id}` placeholder.
+- Pass the agent's `session` to `list_human_capabilities` and `request_human`, and its name as `session_label` to `request_human`. The inbox shows it, and `pending` lists only that session's tasks. Without a session, `pending` matches on `cwd`. The Claude plugin does this with a `PreToolUse` hook that runs `human-mcp stamp`, which stamps only the tools that take a session.
+- `human-mcp describe` prints JSON with `instructions`, the steering text for an add-on that wakes the agent, and `stamped_tools`, the tools that take the session.
 - `GET /api/agent/tasks/{id}?wait=N` waits up to `N` seconds, at most 60, until the task or group needs the agent: any status but `pending` or `waiting`. It returns what `get_human_task` does, plus `wake`, the message to wake the agent with. `wake` is null when the agent already knows, such as after it cancels the task. A task returned this way counts as read.
-- `human-mcp watch` reads a Claude Code hook payload on stdin, waits for its task, and exits with code 2 and the `wake` message on stderr.
+- `human-mcp watch` reads JSON with a tool result as `tool_response` on stdin, such as a Claude Code hook payload. If the result holds a task still with the human, it waits for the task and exits with code 2 and the `wake` message on stderr.
 
 ## Development
 

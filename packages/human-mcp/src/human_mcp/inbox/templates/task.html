@@ -1,3 +1,4 @@
+{% from "macros.html" import attach, comment_box %}
 {% set label, attention = task | state %}
 {% set comments = task.fields | comment_field %}
 {% set reason_hint = "Needed to send to the agent" %}
@@ -48,7 +49,7 @@
       {% set optional = task.fields or not task.needed %}
       <label class="field">
         {% if optional %}<span>Comments<small>optional</small></span>{% else %}<span>Your answer</span>{% endif %}
-        <textarea name="text" required{% if optional %} placeholder="{{ reason_hint }}"{% endif %}></textarea>
+        {{ comment_box("text", " required", optional and reason_hint) }}
       </label>
       {% endif %}
       <div class="secrets" id="secrets-{{ task.id }}"></div>
@@ -61,7 +62,7 @@
         </div>
       </div>
       <div class="options">
-        <label class="attach quiet"><span data-empty="Attach files">Attach files</span><input type="file" name="files" multiple required></label>
+        {{ attach("files", "Attach files", " required") }}
         {% if not task.capability_saved %}
         <label class="remember quiet"><input type="checkbox" name="remember" checked>Remember whether I can do "{{ task.capability }}" tasks</label>
         {% endif %}

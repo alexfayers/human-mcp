@@ -1,3 +1,12 @@
+{% macro items_list(items) %}
+<ul class="list">
+  {% for item in items %}
+  <li>{{ caller(item) }}</li>
+  {% else %}
+  <li class="none">Nothing yet</li>
+  {% endfor %}
+</ul>
+{% endmacro %}
 {% set open = tasks | selectattr("open") | list %}
 {% set recent = tasks | rejectattr("open") | reverse | list %}
 <div class="tasks">
@@ -10,29 +19,17 @@
 </div>
 <section class="panel" id="recent">
   <header><h2>Recent</h2></header>
-  <ul class="list">
-    {% for task in recent %}
-    <li><span>{{ task.title }}</span><span class="outcome">{{ task | outcome }}</span></li>
-    {% else %}
-    <li class="none">Nothing yet</li>
-    {% endfor %}
-  </ul>
+  {% call(task) items_list(recent) %}<span>{{ task.title }}</span><span class="outcome">{{ task | outcome }}</span>{% endcall %}
 </section>
 <section class="panel" id="capabilities">
   <header><h2>What you can do</h2></header>
-  {% for heading, list in [("You can", capabilities.can), ("You can't", capabilities.cannot)] %}
+  {% for heading, saved in [("You can", capabilities.can), ("You can't", capabilities.cannot)] %}
   <h3>{{ heading }}</h3>
-  <ul class="list">
-    {% for capability in list %}
-    <li>
+  {% call(capability) items_list(saved) %}
       <span>{{ capability.summary }}</span>
       <button class="quiet outcome" hx-delete="/capabilities/{{ capability.id }}" hx-target="#inbox">Remove</button>
       <input class="notes" type="text" name="notes" value="{{ capability.notes }}" placeholder="Notes for agents, like &quot;I can't paste&quot;" hx-post="/capabilities/{{ capability.id }}/notes" hx-trigger="change" hx-target="#inbox">
-    </li>
-    {% else %}
-    <li class="none">Nothing yet</li>
-    {% endfor %}
-  </ul>
+  {% endcall %}
   {% endfor %}
   <form class="add-capability" hx-post="/capabilities" hx-target="#inbox">
     <input type="text" name="summary" placeholder="Add one" required>

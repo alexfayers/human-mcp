@@ -1,65 +1,60 @@
 // Connects pi to human-mcp and wakes the agent when the human answers a task.
 // Env: HUMAN_MCP_COMMAND (default "uvx human-mcp")
-import { setTimeout as sleep } from "node:timers/promises";
+import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const NAME = "human-mcp";
 const SERVER = "human";
 const TOOL_PREFIX = `mcp__${SERVER}__`;
 const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "uvx human-mcp").split(" ");
-const STAMPED = ["list_human_capabilities", "request_human"].map((tool) => TOOL_PREFIX + tool);
-const RETRY_MS = 5000;
-const NOT_FOUND = 404;
+const WAKE_EXIT_CODE = 2;
 
-type Task = { id: string; status: string; needs_agent: boolean };
-type Waited = Task & { wake: string | null };
-type AddOnDetails = { instructions: string; task_url: string };
-type McpResult = { structuredContent?: { structuredContent?: Partial<Task> } };
+type AddOnDetails = { instructions: string; stamped_tools: string[] };
+type McpResult = { structuredContent?: { structuredContent?: { id?: string } } };
 
-function taskIn(result: unknown): Task | undefined {
-	const task = (result as McpResult | undefined)?.structuredContent?.structuredContent;
-	return task?.id && task.status && task.needs_agent !== undefined ? (task as Task) : undefined;
+function watch(result: unknown, signal: AbortSignal): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		const child = spawn(COMMAND, [...ARGS, "watch"], { detached: true, stdio: ["pipe", "ignore", "pipe"] });
+		const stop = () => {
+			try {
+				if (child.pid) process.kill(-child.pid);
+			} catch {}
+		};
+		signal.addEventListener("abort", stop, { once: true });
+		let wake = "";
+		child.stderr.on("data", (chunk) => (wake += chunk));
+		child.stdin.on("error", () => undefined);
+		child.on("error", () => resolve(undefined));
+		child.on("close", (code) => {
+			signal.removeEventListener("abort", stop);
+			resolve(code === WAKE_EXIT_CODE ? wake.trim() : undefined);
+		});
+		child.stdin.end(JSON.stringify({ tool_response: result }));
+	});
 }
 
 export default function (pi: ExtensionAPI) {
 	pi.registerMcpServer(SERVER, { command: COMMAND, args: [...ARGS, "stdio"], env: { HUMAN_MCP_WAKES: "1" } });
 
 	let details: AddOnDetails | undefined;
-	const polls = new Map<string, AbortController>();
+	const watches = new Map<string, AbortController>();
 
-	function stopPolling(taskId: string | undefined) {
+	function stopWatching(taskId: string | undefined) {
 		if (!taskId) return;
-		polls.get(taskId)?.abort();
-		polls.delete(taskId);
+		watches.get(taskId)?.abort();
+		watches.delete(taskId);
 	}
 
-	async function poll(url: string, signal: AbortSignal): Promise<Waited | undefined> {
-		while (!signal.aborted) {
-			try {
-				const response = await fetch(url, { signal });
-				if (response.status === NOT_FOUND) return undefined;
-				if (response.ok) {
-					const task = (await response.json()) as Waited;
-					if (task.needs_agent) return task;
-					continue;
-				}
-			} catch {}
-			await sleep(RETRY_MS, undefined, { signal }).catch(() => undefined);
-		}
-		return undefined;
-	}
-
-	async function wakeWhenAnswered(taskId: string) {
-		if (!details) return;
-		stopPolling(taskId);
+	async function wakeWhenAnswered(taskId: string, result: unknown) {
+		stopWatching(taskId);
 		const controller = new AbortController();
-		polls.set(taskId, controller);
-		const task = await poll(details.task_url.replace("{id}", taskId), controller.signal);
-		if (polls.get(taskId) !== controller) return;
-		polls.delete(taskId);
-		if (task?.wake)
+		watches.set(taskId, controller);
+		const wake = await watch(result, controller.signal);
+		if (watches.get(taskId) !== controller) return;
+		watches.delete(taskId);
+		if (wake)
 			pi.sendMessage(
-				{ customType: NAME, content: task.wake, display: true },
+				{ customType: NAME, content: wake, display: true },
 				{ triggerTurn: true, deliverAs: "followUp" },
 			);
 	}
@@ -75,22 +70,22 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", (event, ctx) => {
-		if (!STAMPED.includes(event.toolName)) return;
+		if (!details?.stamped_tools.some((tool) => event.toolName === TOOL_PREFIX + tool)) return;
 		const session = ctx.sessionManager;
 		Object.assign(event.input, { session: session.getSessionId(), session_label: session.getSessionName() });
 	});
 
 	pi.on("tool_execution_start", (event) => {
-		if (event.toolName.startsWith(TOOL_PREFIX)) stopPolling((event.args as { task_id?: string }).task_id);
+		if (event.toolName.startsWith(TOOL_PREFIX)) stopWatching((event.args as { task_id?: string }).task_id);
 	});
 
 	pi.on("tool_execution_end", (event) => {
-		const task = event.toolName.startsWith(TOOL_PREFIX) ? taskIn(event.result) : undefined;
-		if (task && !task.needs_agent) void wakeWhenAnswered(task.id);
+		const taskId = (event.result as McpResult | undefined)?.structuredContent?.structuredContent?.id;
+		if (event.toolName.startsWith(TOOL_PREFIX) && taskId) void wakeWhenAnswered(taskId, event.result);
 	});
 
 	pi.on("session_shutdown", () => {
-		for (const controller of polls.values()) controller.abort();
-		polls.clear();
+		for (const controller of watches.values()) controller.abort();
+		watches.clear();
 	});
 }

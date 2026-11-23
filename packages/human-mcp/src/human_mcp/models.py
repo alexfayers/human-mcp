@@ -14,9 +14,9 @@ from pydantic import (
 
 WithHuman = Literal["waiting", "pending"]
 OpenStatus = Literal[WithHuman, "needs_info"]
-Status = Literal[OpenStatus, "done", "failed", "declined", "cancelled", "expired"]
+Status = Literal[OpenStatus, "done", "declined", "cancelled", "expired"]
 Urgency = Literal["blocking", "whenever"]
-DeclineKind = Literal["cannot", "not_now", "too_much_effort"]
+DeclineKind = Literal["cannot", "not_now"]
 Author = Literal["human", "agent"]
 
 MAX_STEPS = 3
@@ -176,6 +176,10 @@ class Item(Model):
 Items = Annotated[list[Item], Field(min_length=2, max_length=MAX_ITEMS)]
 
 
+def capability_id(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
 class Capability(Model):
     id: str
     summary: str
@@ -205,6 +209,10 @@ class Capabilities(Model):
     token: str = Field(default_factory=list_token)
     pending: list[Pending] = []
 
+    def saved(self, name: str) -> Capability | None:
+        key = capability_id(name)
+        return next((each for each in self.can + self.cannot if each.id == key), None)
+
 
 class TaskRequest(Model):
     capability: str
@@ -223,6 +231,13 @@ class TaskRequest(Model):
     @property
     def session_name(self) -> str | None:
         return self.session_label or (self.session and self.session[:SESSION_ID_SHOWN])
+
+
+class TaskChanges(Model):
+    title: str | None = None
+    steps: str | None = None
+    needed: str | None = None
+    fields: list[FormField] | None = None
 
 
 class Message(Model):

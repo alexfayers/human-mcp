@@ -8,12 +8,13 @@ from mcp import Client
 from mcp.types import CallToolResult, Implementation, TextContent
 from starlette.testclient import TestClient
 
+from human_mcp.cli import command_notifier
 from human_mcp.config import Config
 from human_mcp.inbox.app import create_app
 from human_mcp.store import Store
 from human_mcp.tools import HumanTools, create_server
 
-INBOX_URL = "http://127.0.0.1:8765/"
+INBOX_URL = Config().inbox_url
 PNG = b"\x89PNG\r\n\x1a\n"
 SCREENSHOT = ("files", ("graph.png", PNG, "image/png"))
 TASK = {
@@ -70,6 +71,14 @@ async def connect(tools: HumanTools, wakes: bool = False) -> AsyncIterator[Agent
     client_info = Implementation(name="claude-code", version="1")
     async with Client(server, client_info=client_info) as client:
         yield Agent(client)
+
+
+@asynccontextmanager
+async def notified(store: Store, *command: str) -> AsyncIterator[tuple[Agent, list[list[str]]]]:
+    commands: list[list[str]] = []
+    notify = command_notifier(lambda: Config(notify_command=list(command)), run=commands.append)
+    async with connect(HumanTools(store, Config(), notify)) as agent:
+        yield agent, commands
 
 
 @pytest.fixture

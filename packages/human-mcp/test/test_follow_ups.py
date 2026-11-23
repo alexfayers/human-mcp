@@ -1,12 +1,9 @@
 import pytest
-from conftest import TASK, Agent, connect
+from conftest import TASK, Agent, notified
 from starlette.testclient import TestClient
 from test_inbox import reply
 
-from human_mcp.cli import command_notifier
-from human_mcp.config import Config
 from human_mcp.store import Store
-from human_mcp.tools import HumanTools
 
 pytestmark = pytest.mark.anyio
 
@@ -33,6 +30,17 @@ async def test_follow_up_waits_until_the_task_it_follows_is_done(
 
     assert (await agent("get_human_task", task_id=follow_up))["status"] == "pending"
     assert "Follow-up to: Log in to the dashboard - yes · Logged in" in client.get("/").text
+
+
+async def test_follow_up_that_waits_is_listed_as_waiting(agent: Agent) -> None:
+    first, follow_up = await file_chain(agent)
+
+    pending = (await agent("list_human_capabilities"))["pending"]
+
+    assert {task["id"]: task["status"] for task in pending} == {
+        first: "pending",
+        follow_up: "waiting",
+    }
 
 
 async def test_follow_up_is_cancelled_when_the_task_it_follows_is_not_done(
@@ -70,12 +78,7 @@ async def test_follow_up_must_name_an_existing_task(agent: Agent) -> None:
 
 
 async def test_human_is_not_alerted_to_a_follow_up_that_waits(store: Store) -> None:
-    commands: list[list[str]] = []
-    notify = command_notifier(
-        lambda: Config(notify_command=["notify-send", "{title}"]), run=commands.append
-    )
-
-    async with connect(HumanTools(store, Config(), notify)) as agent:
+    async with notified(store, "notify-send", "{title}") as (agent, commands):
         await file_chain(agent)
 
     assert commands == [["notify-send", LOG_IN["title"]]]

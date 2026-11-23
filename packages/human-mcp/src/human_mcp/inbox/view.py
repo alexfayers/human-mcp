@@ -8,6 +8,7 @@ from markupsafe import Markup, escape
 from human_mcp.models import FENCED, Answer, InboxTask, Task, comment_field
 
 MASK = "[masked]"
+FIELD_PREFIX = "field:"
 SEGMENTED_MAX_OPTIONS = 4
 SEGMENTED_MAX_LABEL = 16
 SECRETS = re.compile(
@@ -114,6 +115,7 @@ templates.filters |= {
     "outcome": outcome,
     "segmented": segmented,
 }
+templates.globals["FIELD_PREFIX"] = FIELD_PREFIX
 
 
 def render(template: str, **context: Any) -> str:

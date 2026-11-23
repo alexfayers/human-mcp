@@ -1,5 +1,4 @@
 import itertools
-import re
 import secrets
 import shutil
 import time
@@ -12,6 +11,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import (
     JSON,
     Boolean,
+    Column,
     ColumnElement,
     Connection,
     Enum,
@@ -28,9 +28,11 @@ from sqlalchemy import (
     or_,
     select,
     table,
+    type_coerce,
     update,
 )
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
@@ -54,14 +56,18 @@ from human_mcp.models import (
     Pending,
     Status,
     Task,
+    TaskChanges,
     TaskRequest,
     Urgency,
     WithHuman,
+    capability_id,
 )
 
 SECONDS_PER_HOUR = 3600
 FORM = TypeAdapter(list[FormField])
 AGENT_WAITING_SECONDS = 60
+PROGRESS_SECONDS = 15
+WaitProgress = Callable[[float], Awaitable[None]]
 RECENT_SECONDS = 24 * SECONDS_PER_HOUR
 
 
@@ -136,9 +142,14 @@ class TaskRecord(Record):
     group: Mapped[GroupRecord | None] = relationship(back_populates="tasks")
     messages: Mapped[list[MessageRecord]] = relationship(order_by=MessageRecord.id)
 
-    @property
+    @hybrid_property
     def open(self) -> bool:
         return self.status in get_args(OpenStatus)
+
+    @open.inplace.expression
+    @classmethod
+    def _open_expression(cls) -> ColumnElement[bool]:
+        return cls.status.in_(get_args(OpenStatus))
 
     @property
     def queue(self) -> tuple[bool, str]:
@@ -175,10 +186,13 @@ class TaskRecord(Record):
         return len(self.group.tasks) if self.group else 0
 
 
-OPEN = TaskRecord.status.in_(get_args(OpenStatus))
 EARLIER = aliased(TaskRecord, name="earlier")
 FOLLOWS_EARLIER = or_(TaskRecord.after == EARLIER.id, TaskRecord.after == EARLIER.group_id)
-UNDONE = (EARLIER.status != "done") & EARLIER.status.not_in(get_args(OpenStatus))
+UNDONE = (EARLIER.status != "done") & ~EARLIER.open
+RENAMED_OUTCOMES: dict[tuple[object, object], dict[str, str]] = {
+    ("failed", None): {"status": "declined", "decline_kind": "cannot"},
+    ("declined", "too_much_effort"): {"decline_kind": "not_now"},
+}
 SQLITE_MASTER = table("sqlite_master", column("name", String), column("sql", String))
 
 
@@ -204,20 +218,27 @@ def save_file(folder: Path, name: str, data: bytes) -> Path:
     return path
 
 
-def capability_id(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+GROUP_RANK: tuple[OpenStatus, ...] = ("needs_info", "pending", "waiting")
 
 
 def group_status(tasks: list[Task]) -> Status:
     statuses = {task.status for task in tasks}
-    return next(
-        (status for status in ("needs_info", "pending", "waiting") if status in statuses), "done"
-    )
+    return next((status for status in GROUP_RANK if status in statuses), "done")
 
 
 def use_wal_and_foreign_keys(connection: Any, _: Any) -> None:
     connection.execute("PRAGMA journal_mode = WAL")
     connection.execute("PRAGMA foreign_keys = ON")
+
+
+def as_stored(column: Column[Any]) -> ColumnElement[Any]:
+    return (
+        type_coerce(column, String).label(column.name) if isinstance(column.type, Enum) else column
+    )
+
+
+def upgraded(row: dict[str, Any]) -> dict[str, Any]:
+    return row | RENAMED_OUTCOMES.get((row.get("status"), row.get("decline_kind")), {})
 
 
 class Store:
@@ -317,7 +338,7 @@ class Store:
                 .where(
                     TaskRecord.human == self.human,
                     TaskRecord.status != "waiting",
-                    OPEN | (TaskRecord.updated_at > now - RECENT_SECONDS),
+                    TaskRecord.open | (TaskRecord.updated_at > now - RECENT_SECONDS),
                 )
                 .order_by(TaskRecord.created_at, TaskRecord.number)
             ).all()
@@ -360,15 +381,23 @@ class Store:
             tasks = session.scalars(select(TaskRecord).where(task_or_member(task_id)))
             return any(task.unread for task in tasks)
 
-    async def wait_until_needs_agent(self, task_id: str, seconds: float) -> Task | None:
-        now = self._clock()
-        self._update(task_or_member(task_id), last_waited_at=now)
-        deadline = now + seconds
+    async def wait_until_needs_agent(
+        self, task_id: str, seconds: float, progress: WaitProgress | None = None
+    ) -> Task | None:
+        start = tick = self._clock()
+        self._update(task_or_member(task_id), last_waited_at=start)
         while (task := self.task(task_id)) and not task.needs_agent:
-            remaining = deadline - self._clock()
-            if remaining <= 0:
+            now = self._clock()
+            if now >= start + seconds:
                 break
-            await self._sleep(min(self._poll_seconds, remaining))
+            if now >= tick + PROGRESS_SECONDS:
+                tick = now
+                self._update(task_or_member(task_id), last_waited_at=now)
+                if progress:
+                    await progress(now - start)
+            await self._sleep(
+                min(self._poll_seconds, start + seconds - now, tick + PROGRESS_SECONDS - now)
+            )
         return task
 
     def complete(
@@ -402,7 +431,7 @@ class Store:
     def ask(self, task_id: str, question: str) -> bool:
         return self._talk(task_id, "human", question, before="pending", after="needs_info")
 
-    def reply(self, task_id: str, answer: str, **changes: Any) -> bool:
+    def reply(self, task_id: str, answer: str, changes: TaskChanges | None = None) -> bool:
         return self._talk(
             task_id, "agent", answer, before="needs_info", after="pending", changes=changes
         )
@@ -415,7 +444,7 @@ class Store:
         *,
         before: Status,
         after: Status,
-        changes: dict[str, Any] | None = None,
+        changes: TaskChanges | None = None,
     ) -> bool:
         now = self._clock()
         with self._sessions.begin() as session:
@@ -424,8 +453,9 @@ class Store:
                 select(TaskRecord).where(TaskRecord.id == task_id, TaskRecord.status == before)
             )
             if task:
-                for name, value in (changes or {}).items():
-                    setattr(task, name, value)
+                if changes:
+                    for name, value in changes.model_dump(mode="json", exclude_none=True).items():
+                        setattr(task, name, value)
                 task.status, task.updated_at = after, now
                 task.messages.append(MessageRecord(author=author, text=text, created_at=now))
             return task is not None
@@ -484,11 +514,11 @@ class Store:
                 task_or_group.label("id"),
                 func.coalesce(GroupRecord.title, TaskRecord.title).label("title"),
                 case(
-                    (func.max(TaskRecord.status == "needs_info"), "needs_info"), else_="pending"
+                    *((func.max(TaskRecord.status == status), status) for status in GROUP_RANK)
                 ).label("status"),
             )
             .outerjoin(TaskRecord.group)
-            .where(TaskRecord.human == self.human, TaskRecord.cwd == cwd, OPEN)
+            .where(TaskRecord.human == self.human, TaskRecord.cwd == cwd, TaskRecord.open)
             .group_by(task_or_group)
             .order_by(func.min(TaskRecord.created_at), func.min(TaskRecord.number))
         )
@@ -507,7 +537,7 @@ class Store:
         answers: dict[str, Answer] | None = None,
     ) -> bool:
         return self._update(
-            task_or_member(task_id) & OPEN,
+            task_or_member(task_id) & TaskRecord.open,
             settle=True,
             status=status,
             result_text=result_text,
@@ -535,10 +565,10 @@ class Store:
                 return
             rows = {
                 table.name: [
-                    row._asdict()
+                    upgraded(row._asdict())
                     for row in session.execute(
                         select(
-                            *(table.c[name] for name in self._columns(connection, table))
+                            *(as_stored(table.c[name]) for name in self._columns(connection, table))
                         ).order_by(column("rowid"))
                     )
                 ]
@@ -560,7 +590,7 @@ class Store:
         now = self._clock()
         session.execute(
             update(TaskRecord)
-            .where(OPEN, TaskRecord.expires_at <= now)
+            .where(TaskRecord.open, TaskRecord.expires_at <= now)
             .values(status="expired", updated_at=now)
         )
         session.execute(

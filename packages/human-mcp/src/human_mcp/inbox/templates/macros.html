@@ -1,0 +1,2 @@
+{% macro attach(name, label, required) %}<label class="attach quiet"><span data-empty="{{ label }}">{{ label }}</span><input type="file" name="{{ name }}" multiple{{ required }}></label>{% endmacro %}
+{% macro comment_box(name, required, placeholder) %}<textarea name="{{ name }}"{{ required }}{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}></textarea>{% endmacro %}

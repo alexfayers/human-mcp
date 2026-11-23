@@ -22,7 +22,7 @@ from human_mcp.cli import (
 )
 from human_mcp.config import HOST, Config
 from human_mcp.models import TaskRequest
-from human_mcp.tools import instructions
+from human_mcp.tools import STAMPED_TOOLS, HumanTools, create_server, instructions
 
 
 def unused_port() -> int:
@@ -97,7 +97,9 @@ CLAUDE_HOOKS = Path(__file__).parents[2] / "claude-plugin" / "hooks" / "hooks.js
 
 HOOK = {
     "tool_name": "mcp__human__request_human",
-    "tool_response": [{"type": "text", "text": '{"id": "abc", "status": "pending"}'}],
+    "tool_response": [
+        {"type": "text", "text": '{"id": "abc", "status": "pending", "needs_agent": false}'}
+    ],
 }
 
 
@@ -148,28 +150,65 @@ def test_watch_follows_a_task_the_agent_handed_back_with_a_reply() -> None:
     assert summary == "abc declined"
 
 
-def test_claude_hook_watches_every_tool_that_leaves_a_task_with_the_human() -> None:
+@pytest.mark.anyio
+async def test_claude_hook_watches_after_every_human_tool(tools: HumanTools) -> None:
     hooks = json.loads(CLAUDE_HOOKS.read_text(encoding="utf-8"))
     matcher = re.compile(hooks["hooks"]["PostToolUse"][0]["matcher"])
     prefix = "mcp__plugin_human-mcp_human__"
 
-    assert matcher.fullmatch(prefix + "request_human")
-    assert matcher.fullmatch(prefix + "reply_to_human")
-    assert matcher.fullmatch(prefix + "revise_human_task")
-    assert matcher.fullmatch(prefix + "get_human_task")
-    assert not matcher.fullmatch(prefix + "wait_for_human")
+    assert all(
+        matcher.fullmatch(prefix + tool.name) for tool in await create_server(tools).list_tools()
+    )
+    assert not matcher.fullmatch("mcp__other__get_task")
 
 
-def test_claude_hook_stamps_the_session_on_listing_and_requesting() -> None:
+def test_watch_follows_a_task_after_a_wait_that_timed_out() -> None:
+    waited = {"id": "abc", "status": "pending", "needs_agent": False}
+    hook = {"tool_name": "mcp__human__wait_for_human", "tool_response": json.dumps(waited)}
+
+    def fetch(url: str) -> dict[str, object]:
+        return {"id": "abc", "needs_agent": True, "wake": "abc done"}
+
+    assert watch_task(hook, Config(), fetch, ended=lambda: False) == "abc done"
+
+
+def test_watch_ignores_the_open_tasks_in_a_capabilities_list() -> None:
+    listed = {
+        "can": [],
+        "cannot": [],
+        "token": "t",
+        "pending": [{"id": "abc", "title": "Read the error rate", "status": "pending"}],
+    }
+    hook = {"tool_name": "mcp__human__list_human_capabilities", "tool_response": json.dumps(listed)}
+
+    def fetch(url: str) -> dict[str, object]:
+        raise AssertionError(url)
+
+    assert watch_task(hook, Config(), fetch, ended=lambda: False) is None
+
+
+@pytest.mark.anyio
+async def test_claude_hook_runs_stamp_only_on_the_stamped_tools(tools: HumanTools) -> None:
     hooks = json.loads(CLAUDE_HOOKS.read_text(encoding="utf-8"))
     [stamp] = hooks["hooks"]["PreToolUse"]
     matcher = re.compile(stamp["matcher"])
-    prefix = "mcp__plugin_human-mcp_human__"
 
-    assert matcher.fullmatch(prefix + "list_human_capabilities")
-    assert matcher.fullmatch(prefix + "request_human")
-    assert not matcher.fullmatch(prefix + "get_human_task")
+    assert {
+        tool.name
+        for tool in await create_server(tools).list_tools()
+        if matcher.fullmatch(f"mcp__plugin_human-mcp_human__{tool.name}")
+    } == set(STAMPED_TOOLS)
     assert stamp["hooks"][0]["args"] == ["human-mcp", "stamp"]
+
+
+def test_stamp_leaves_tools_that_take_no_session_alone() -> None:
+    hook = {
+        "session_id": "5e55i0n-id",
+        "tool_name": "mcp__plugin_human-mcp_human__get_human_task",
+        "tool_input": {"task_id": "abc"},
+    }
+
+    assert stamped(hook) is None
 
 
 def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
@@ -214,10 +253,8 @@ def test_watch_stops_quietly_once_the_session_has_ended() -> None:
     assert watch_task(HOOK, Config(), fetch, ended=lambda: True) is None
 
 
-def test_add_ons_learn_the_steering_text_and_where_to_wait_for_tasks() -> None:
-    details = add_on_details(Config())
-
-    assert details == {
+def test_add_ons_learn_the_steering_text_and_which_tools_take_the_session() -> None:
+    assert add_on_details() == {
         "instructions": instructions(wakes=True),
-        "task_url": "http://127.0.0.1:8765/api/agent/tasks/{id}?wait=60",
+        "stamped_tools": ["list_human_capabilities", "request_human"],
     }
