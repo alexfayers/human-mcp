@@ -16,6 +16,7 @@
       <div class="meta">{{ [task.agent or "agent", task.session_name, task.cwd, task.age_seconds | age] | select | join(" · ") }} · <span class="state{% if attention %} attention{% endif %}">{{ label }}</span></div>
     </header>
     <div class="body">
+      {% if task.pr %}<p class="pr">Closes by itself once you {{ "mark it ready" if task.pr_done_when == "ready" else "review it" }}: <a href="{{ task.pr }}">{{ task.pr }}</a></p>{% endif %}
       {% if task.follows %}
       <p class="follows">Follow-up to: {{ task.follows.title }}{% if task.follows | answer %} - {{ task.follows | answer }}{% endif %}</p>
       {% endif %}
@@ -32,6 +33,7 @@
       </div>
       {% endif %}
       {% if task.needed %}<p class="needed">{{ task.needed | linked }}</p>{% endif %}
+      {% if task.capability_required %}<p class="required">Should include: {{ task.capability_required | join(" · ") }}</p>{% endif %}
       {% if task.messages %}
       <ul class="messages">
         {% for message in task.messages %}<li class="{{ message.author }}">{{ message.text | linked }}</li>{% endfor %}
@@ -54,7 +56,8 @@
       <div class="secrets" id="secrets-{{ task.id }}"></div>
       <div class="row">
         <button class="primary" name="action" value="done">Done</button>
-        <button class="quiet" name="action" value="ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask a question or ask for changes"{% endif %}>Send to agent</button>
+        <button class="quiet" name="action" value="dont_care" title="The agent decides itself.">I don't care</button>
+        <button class="quiet" name="action" value="ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask for what's missing, or for changes"{% endif %}>Need more info</button>
         <div class="end">
           {% for kind, label, title in DECLINE_BUTTONS %}
           <button class="quiet" name="action" value="{{ kind }}" title="{{ title | safe }}">{{ label | safe }}</button>

@@ -11,7 +11,7 @@ from human_mcp.cli import command_notifier
 from human_mcp.config import Config
 from human_mcp.models import Capability, DeclineKind
 from human_mcp.report import DECLINED, NEXT_STEP
-from human_mcp.store import Store
+from human_mcp.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools, create_server
 
 pytestmark = pytest.mark.anyio
@@ -38,8 +38,8 @@ async def test_list_shows_open_tasks_filed_from_the_same_directory(
     capabilities = await agent("list_human_capabilities", cwd="~/git/shop")
 
     assert capabilities["pending"] == [
-        {"id": asked, "title": TASK["title"], "status": "pending"},
-        {"id": group, "title": "Review 2 PRs", "status": "needs_info"},
+        {"id": asked, "title": TASK["title"], "status": "pending", "orphaned": False},
+        {"id": group, "title": "Review 2 PRs", "status": "needs_info", "orphaned": False},
     ]
     [unscoped] = (await agent("list_human_capabilities"))["pending"]
     assert unscoped["title"] == "Filed without a directory"
@@ -56,6 +56,72 @@ async def test_list_shows_a_session_only_its_own_open_tasks(agent: Agent) -> Non
     everyone = await agent("list_human_capabilities", cwd="~/git/shop")
     assert pending(own) == [mine]
     assert pending(everyone) == [mine, theirs]
+
+
+async def test_new_session_takes_over_an_orphaned_task(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request(cwd="~/git/shop", session="old")
+    clock.now += ORPHANED_SECONDS + 1
+
+    capabilities = await agent(
+        "list_human_capabilities", cwd="~/git/shop", session="new", session_label="fix-ci"
+    )
+
+    assert capabilities["pending"] == [
+        {"id": task_id, "title": TASK["title"], "status": "pending", "orphaned": True}
+    ]
+    [task] = store.inbox()
+    assert (task.session, task.session_label) == ("new", "fix-ci")
+
+
+async def test_new_session_leaves_a_watched_task_alone(agent: Agent, clock: Clock) -> None:
+    task_id = await agent.request(cwd="~/git/shop", session="old")
+    clock.now += ORPHANED_SECONDS
+    await agent("wait_for_human", task_id=task_id)
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert capabilities["pending"] == []
+
+
+async def test_new_session_takes_orphans_only_from_its_own_cwd(agent: Agent, clock: Clock) -> None:
+    await agent.request(cwd="~/git/other", session="old")
+    clock.now += ORPHANED_SECONDS + 1
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert capabilities["pending"] == []
+
+
+async def test_new_session_takes_the_whole_orphaned_group(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    group = await agent.request(
+        cwd="~/git/shop", session="old", items=[{"title": "PR 1"}, {"title": "PR 2"}]
+    )
+    clock.now += ORPHANED_SECONDS + 1
+    store.ask(next(task.id for task in store.inbox() if task.title == "PR 2"), "Which PR?")
+    await agent("get_human_task", task_id=group)
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert [task["id"] for task in capabilities["pending"]] == [group]
+    assert {task.session for task in store.inbox()} == {"new"}
+
+
+async def test_request_does_not_take_orphaned_tasks(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    await agent.request(cwd="~/git/shop", session="old")
+    clock.now += ORPHANED_SECONDS + 1
+
+    await agent.request(cwd="~/git/shop", session="new", title="Another task")
+
+    assert {task.title: task.session for task in store.inbox()} == {
+        TASK["title"]: "old",
+        "Another task": "new",
+    }
 
 
 @pytest.mark.parametrize("capability", ["touch-key", "Touch  KEY"])
@@ -257,12 +323,23 @@ async def test_notify_command_is_read_from_the_config_for_each_task(store: Store
     commands: list[list[str]] = []
     notify = command_notifier(lambda: next(configs), run=commands.append)
 
-    async with connect(HumanTools(store, Config(), notify)) as agent:
-        token = await agent.token()
-        await agent("request_human", **TASK | {"token": token})
-        await agent("request_human", **TASK | {"token": token})
+    async with connect(HumanTools(store, Config())) as agent:
+        for _ in range(2):
+            await agent.request()
+            alert = store.take_alert(0)
+            assert alert
+            notify(alert)
 
     assert commands == [["notify-send", "Read the error rate"]]
+
+
+async def test_receipt_links_to_the_public_url(store: Store) -> None:
+    async with connect(
+        HumanTools(store, Config.model_validate({"public_url": "https://inbox.example.com"}))
+    ) as agent:
+        receipt = await agent("request_human", **TASK | {"token": await agent.token()})
+
+    assert receipt["inbox_url"] == f"https://inbox.example.com/#{receipt['id']}"
 
 
 async def test_tools_restart_the_inbox_if_it_stopped(store: Store) -> None:
@@ -275,13 +352,22 @@ async def test_tools_restart_the_inbox_if_it_stopped(store: Store) -> None:
     assert len(checks) == 2
 
 
-async def test_every_tool_tells_agents_when_to_hand_work_to_the_human(tools: HumanTools) -> None:
+async def test_only_request_human_tells_agents_when_to_hand_work_to_the_human(
+    tools: HumanTools,
+) -> None:
     server = create_server(tools)
     assert server.instructions
     rule = server.instructions.splitlines()[0]
+    starts = {
+        tool.name: (tool.description or "").startswith(rule) for tool in await server.list_tools()
+    }
 
     assert "request_human" in rule
-    assert all((tool.description or "").startswith(rule) for tool in await server.list_tools())
+    assert {name for name, start in starts.items() if start} == {"request_human"}
+
+
+def test_agents_answer_a_question_only_through_the_tool(tools: HumanTools) -> None:
+    assert "answer only with reply_to_human" in (create_server(tools).instructions or "")
 
 
 @pytest.mark.parametrize("wakes", [False, True])
@@ -319,6 +405,18 @@ async def test_store_upgrades_a_database_from_an_older_version(
     kept, released = store.task("old"), store.task(follow_up)
     assert kept and kept.result_text == "ok"
     assert released and released.status == "pending"
+
+
+def test_upgrade_does_not_alert_tasks_already_open(tmp_path: Path, clock: Clock) -> None:
+    older = sqlite3.connect(tmp_path / "human.db")
+    older.execute(OLDER_TASKS)
+    older.execute(
+        "INSERT INTO tasks VALUES ('old', 'ada', 'Open', '', 'x', NULL, 'blocking',"
+        " NULL, NULL, 'pending', NULL, NULL, 0, 0, 9e9, NULL)"
+    )
+    older.commit()
+
+    assert Store(tmp_path, human="ada", clock=clock).take_alert(0) is None
 
 
 RAW_SQL_SCHEMA = [

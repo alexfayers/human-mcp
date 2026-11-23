@@ -70,9 +70,11 @@ def age(seconds: float) -> str:
 
 
 def state(task: InboxTask) -> Part:
+    if task.status == "needs_info" and task.question_read:
+        return "The agent has read your question", True
+    if not task.agent_waiting:
+        return "No agent is waiting", False
     if task.status == "needs_info":
-        if task.question_read:
-            return "The agent has read your question", True
         return "Waiting for the agent to read your question", False
     if task.messages and task.messages[-1].author == "agent":
         return "The agent answered", True

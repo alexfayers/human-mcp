@@ -2,7 +2,7 @@ import inspect
 import mimetypes
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated, NoReturn
+from typing import Annotated, Any, NoReturn
 
 from mcp.server.mcpserver import Context, Image, MCPServer, Resolve
 from mcp.server.mcpserver.exceptions import ToolError
@@ -16,6 +16,8 @@ from human_mcp.models import (
     Form,
     Items,
     Note,
+    PrDoneWhen,
+    PrUrl,
     Receipt,
     Session,
     Steps,
@@ -30,9 +32,10 @@ from human_mcp.store import Store
 
 TOKEN_AND_CWD = "Call list_human_capabilities with your cwd and pass its token to request_human."
 WHEN_TO_USE = (
-    "When you need something only the human can do, like a command or query you lack"
-    " access to, a UI check, a login refresh or their judgement on a result, ask the"
-    " human with request_human, never in chat."
+    "Use request_human only for something you can't do yourself: a command or query you"
+    " lack access to, a UI check, a login refresh, or an action the human keeps for"
+    " themselves, like reviewing a PR or marking it ready. Never use it for approvals,"
+    " permission or choices you can make yourself."
 )
 HOW_TO_WAIT = {
     False: "Then call wait_for_human until the task is no longer pending,"
@@ -40,7 +43,6 @@ HOW_TO_WAIT = {
     True: "Then end your turn. You are woken when the human answers. Don't call wait_for_human.",
 }
 Progress = Callable[[float, float], Awaitable[None]]
-Notify = Callable[[str, str], None]
 TaskResult = Annotated[CallToolResult, Task]
 
 
@@ -58,22 +60,23 @@ class HumanTools:
         self,
         store: Store,
         config: Config,
-        notify: Notify | None = None,
         inbox: Callable[[], None] = lambda: None,
     ) -> None:
         self._store = store
         self._config = config
-        self._notify = notify
         self._inbox = inbox
 
     def list_human_capabilities(
-        self, cwd: str | None = None, session: Session = None
+        self, cwd: str | None = None, session: Session = None, session_label: Session = None
     ) -> Capabilities:
         """List what the human can and can't do, and your open tasks.
 
         Pass your working directory as cwd. Reuse a capability that fits. Check pending
-        before you ask again.
+        before you ask again. A pending task marked orphaned was left by a session that
+        ended: read it with get_human_task, or cancel it with cancel_human_task.
         """
+        if session:
+            self._store.claim_orphans(cwd, session, session_label)
         return self._store.capabilities(cwd, session)
 
     def request_human(
@@ -91,14 +94,17 @@ class HumanTools:
         cwd: str | None = None,
         after: str | None = None,
         ttl_hours: float | None = None,
+        pr: PrUrl | None = None,
+        pr_done_when: PrDoneWhen = "reviewed",
         session: Session = None,
         session_label: Session = None,
         agent: Annotated[str | None, Resolve(client_name)] = None,
     ) -> Receipt:
         """Give the human a task you can't do yourself.
 
-        Pick a capability from list_human_capabilities, or name a new one, and follow its
-        notes. TOKEN_AND_CWD Give the user the receipt's inbox_url,
+        Pick a capability from list_human_capabilities, or name a new one. Follow its notes,
+        and cover every item in its required list in the title, steps, why or fields.
+        TOKEN_AND_CWD Give the user the receipt's inbox_url,
         not its id.
         Keep it short. The title says what to do. Add steps only if they are not obvious:
         at most 3, with commands in ``` fences. Add why only if it is not obvious.
@@ -114,10 +120,12 @@ class HumanTools:
         To wait for an earlier task or group, pass its id as after. The human sees this task
         once that one is done, with its answer. If it ends any other way, this one is
         cancelled.
+        To review a GitHub PR or mark it ready, pass its URL as pr, or on each item, and set
+        pr_done_when. Leave out fields: the task closes by itself once the human does it.
         """
         if after:
             found(after, self._store.task(after))
-        capabilities = self.list_human_capabilities(cwd, session)
+        capabilities = self._store.capabilities(cwd, session)
         saved = checked_capability(capability, token, capabilities)
         request = TaskRequest(
             capability=saved.summary if saved else capability,
@@ -132,11 +140,15 @@ class HumanTools:
             after=after,
             session=session,
             session_label=session_label,
+            **watching(pr, pr_done_when),
         )
         ttl = self._config.default_ttl_hours if ttl_hours is None else ttl_hours
         if items:
             requests = [
-                request.model_copy(update={"title": item.title, "steps": item.steps or steps})
+                request.model_copy(
+                    update={"title": item.title, "steps": item.steps or steps}
+                    | watching(item.pr or pr, pr_done_when)
+                )
                 for item in items
             ]
             task_id, [first_task_id, *_] = self._store.request_group(
@@ -145,10 +157,8 @@ class HumanTools:
         else:
             task_id = first_task_id = self._store.request(request, ttl)
         task = found(task_id, self._store.task(task_id))
-        task_url = f"{self._config.inbox_url}#{first_task_id}"
+        task_url = self._config.task_url(first_task_id)
         self._inbox()
-        if self._notify and task.status == "pending":
-            self._notify(title, task_url)
         return Receipt(
             id=task_id, status=task.status, needs_agent=task.needs_agent, inbox_url=task_url
         )
@@ -264,22 +274,26 @@ def instructions(wakes: bool) -> str:
     return (
         f"{WHEN_TO_USE}\n\n"
         f"{TOKEN_AND_CWD} Don't ask again for anything in its pending list."
-        " Don't ask the human to approve your own plan or to make a choice you can make."
         " Check the thing is still open before you file. Keep tasks short and in plain"
         " words. Name the ticket or PR it is for, and give exact URLs, accounts, filters"
         " and time ranges. Prefer console steps unless a script saves several."
         " Use fields for answers, items for parallel tasks and after for ordered steps."
         f" {HOW_TO_WAIT[wakes]}"
-        " A declined task says what to do next."
+        " When the human asks for more info, answer only with reply_to_human, not in chat"
+        " as well. A declined task says what to do next."
     )
 
 
 def describe(tool: Callable[..., object]) -> str:
     doc = str(inspect.getdoc(tool)).replace("TOKEN_AND_CWD", TOKEN_AND_CWD)
-    return f"{WHEN_TO_USE}\n\n{doc}"
+    return f"{WHEN_TO_USE}\n\n{doc}" if tool.__name__ == "request_human" else doc
 
 
 STAMPED_TOOLS = ("list_human_capabilities", "request_human")
+
+
+def watching(pr: str | None, done_when: PrDoneWhen) -> dict[str, Any]:
+    return {"pr": pr, "pr_done_when": done_when if pr else None}
 
 
 def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:

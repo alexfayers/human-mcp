@@ -1,5 +1,7 @@
 import math
+import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -16,49 +18,54 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from human_mcp.config import HOST
+from human_mcp.config import LOCAL_HOSTS
+from human_mcp.inbox.github import PrWatcher
 from human_mcp.inbox.view import FIELD_PREFIX, SECRETS, masked, render
 from human_mcp.models import (
+    Alert,
     Answer,
     CapabilityName,
     DeclineKind,
     File,
     FormField,
+    RequiredItems,
     answers_model,
     comment_field,
 )
 from human_mcp.report import wake
 from human_mcp.store import Store, Upload
 
-LOCAL_HOSTS = [HOST, "localhost"]
 AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
 MAX_AGENT_WAIT_SECONDS = 60
 UPDATE_SECONDS = 1
 PING_SECONDS = 15
 CAPABILITY_NAME = TypeAdapter(CapabilityName)
+REQUIRED_ITEMS = TypeAdapter(RequiredItems)
+NO_PREFERENCE = "The human has no preference. Decide yourself."
 
 Endpoint = Callable[[Request], Awaitable[Response]]
 Write = Callable[[Request], Awaitable[Response | None]]
 Pause = Callable[[], Awaitable[None]]
+Notify = Callable[[Alert], None]
 
 
 class Reply(BaseModel):
-    action: Literal["done", "ask"] | DeclineKind
+    action: Literal["done", "dont_care", "ask"] | DeclineKind
     text: str = ""
     remember: bool = False
     secrets: Literal["mask", "send"] | None = None
 
 
-def from_this_site(request: Request) -> bool:
+def from_this_site(request: Request, hosts: list[str]) -> bool:
     if fetch_site := request.headers.get("sec-fetch-site"):
         return fetch_site in ("same-origin", "none")
     origin = request.headers.get("origin")
-    return origin is None or urlsplit(origin).hostname in LOCAL_HOSTS
+    return origin is None or urlsplit(origin).hostname in hosts
 
 
-def same_site_only(endpoint: Endpoint) -> Endpoint:
+def same_site_only(endpoint: Endpoint, hosts: list[str]) -> Endpoint:
     async def checked(request: Request) -> Response:
-        if not from_this_site(request):
+        if not from_this_site(request, hosts):
             return PlainTextResponse("Answer tasks from the inbox page.", status_code=403)
         return await endpoint(request)
 
@@ -133,15 +140,27 @@ async def updates(render_inbox: Callable[[], str], pause: Pause) -> AsyncIterato
         await pause()
 
 
-def create_app(store: Store) -> Starlette:
+def create_app(
+    store: Store,
+    hosts: list[str] = LOCAL_HOSTS,
+    notify: Notify | None = None,
+    batch_seconds: Callable[[], float] = lambda: 0,
+    watcher: PrWatcher | None = None,
+    retry_seconds: float = 5,
+) -> Starlette:
     def render_inbox(template: str = "inbox.html") -> str:
-        return render(template, tasks=store.inbox(), capabilities=store.capabilities())
+        return render(
+            template,
+            tasks=store.inbox(),
+            capabilities=store.capabilities(),
+            github_problem=watcher and watcher.problem,
+        )
 
     def write(endpoint: Write) -> Endpoint:
         async def rerendered(request: Request) -> Response:
             return await endpoint(request) or HTMLResponse(render_inbox())
 
-        return same_site_only(rerendered)
+        return same_site_only(rerendered, hosts)
 
     async def page(request: Request) -> Response:
         return HTMLResponse(render_inbox("page.html"))
@@ -166,6 +185,8 @@ def create_app(store: Store) -> Starlette:
         match reply.action:
             case "done":
                 closed = complete(task_id, form, text)
+            case "dont_care":
+                closed = store.complete(task_id, f"{NO_PREFERENCE} {text}".strip())
             case "ask":
                 closed = store.ask(task_id, written(text))
             case decline_kind:
@@ -193,11 +214,18 @@ def create_app(store: Store) -> Starlette:
             raise HTTPException(400, "Describe what you can or can't do.") from error
         store.save_capability(summary, can=form.get("can") == "yes")
 
-    async def note(request: Request) -> None:
+    async def edit_capability(request: Request) -> None:
         form = await request.form()
-        store.note_capability(
-            request.path_params["capability_id"], str(form.get("notes", "")).strip()
-        )
+        changes: dict[str, str | list[str]] = {}
+        if "notes" in form:
+            changes["notes"] = str(form["notes"]).strip()
+        if "required" in form:
+            lines = [line for line in str(form["required"]).splitlines() if line.strip()]
+            try:
+                changes["required"] = REQUIRED_ITEMS.validate_python(lines)
+            except ValidationError as error:
+                raise HTTPException(400, "List at most 10 short items, one per line.") from error
+        store.update_capability(request.path_params["capability_id"], **changes)
 
     async def forget(request: Request) -> None:
         store.remove_capability(request.path_params["capability_id"])
@@ -213,7 +241,27 @@ def create_app(store: Store) -> Starlette:
             store.mark_read(task.id)
         return JSONResponse(task.model_dump(mode="json") | {"wake": None if known else wake(task)})
 
+    async def send_alerts(notify: Notify) -> None:
+        while True:
+            try:
+                async for alert in store.alerts(batch_seconds):
+                    notify(alert)
+            except Exception:
+                traceback.print_exc()
+                await anyio.sleep(retry_seconds)
+
+    @asynccontextmanager
+    async def lifespan(app: Starlette) -> AsyncIterator[None]:
+        async with anyio.create_task_group() as background:
+            if notify:
+                background.start_soon(send_alerts, notify)
+            if watcher:
+                background.start_soon(watcher.run)
+            yield
+            background.cancel_scope.cancel()
+
     return Starlette(
+        lifespan=lifespan,
         routes=[
             Route("/health", health),
             Route("/", page),
@@ -221,9 +269,9 @@ def create_app(store: Store) -> Starlette:
             Route("/tasks/{task_id}", write(act), methods=["POST"]),
             Route("/capabilities", write(add_capability), methods=["POST"]),
             Route("/capabilities/{capability_id}", write(forget), methods=["DELETE"]),
-            Route("/capabilities/{capability_id}/notes", write(note), methods=["POST"]),
+            Route("/capabilities/{capability_id}", write(edit_capability), methods=["POST"]),
             Route(AGENT_TASK_PATH, agent_task),
             Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
         ],
-        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)],
+        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=hosts)],
     )

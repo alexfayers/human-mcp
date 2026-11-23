@@ -1,6 +1,6 @@
 # human-mcp
 
-An MCP server that lets agents ask you to do things they can't, like run a query, approve a change or check a UI. You answer in a local web inbox.
+An MCP server that lets agents ask you to do things they can't, like run a query, check a UI or review a PR. You answer in a local web inbox.
 
 ## Install
 
@@ -25,43 +25,20 @@ pi install ./packages/pi-extension
 
 The extension also wakes the agent when you finish a task. It waits with `human-mcp watch`, run through the same command as the server.
 
-### Codex
+### Other agents
 
-In `~/.codex/config.toml`:
-
-```toml
-[mcp_servers.human]
-command = "uvx"
-args = ["human-mcp", "stdio"]
-```
-
-### Cursor
-
-In `~/.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "human": { "command": "uvx", "args": ["human-mcp", "stdio"] }
-  }
-}
-```
-
-Cursor may not pass server instructions to the model, so add this rule as `.cursor/rules/human-mcp.mdc`:
+Add an MCP server named `human` that runs `uvx human-mcp stdio`. If the client doesn't pass server instructions to the model, add this rule:
 
 ```md
----
-alwaysApply: true
----
-When you need something only the human can do, like a command or query you lack access to, a UI check, a login refresh or their judgement on a result, ask the human with request_human, never in chat.
+Use request_human only for something you can't do yourself: a command or query you lack access to, a UI check, a login refresh, or an action the human keeps for themselves, like reviewing a PR or marking it ready. Never use it for approvals, permission or choices you can make yourself.
 ```
 
 ## Tools
 
 | Tool | Does |
 | --- | --- |
-| `list_human_capabilities` | Lists what you can and can't do, your notes on each, and open tasks. |
-| `request_human` | Files a task. |
+| `list_human_capabilities` | Lists what you can and can't do, your notes and required items for each, and open tasks. It also takes over orphaned tasks in the same `cwd`. |
+| `request_human` | Files a task. With a `pr` URL, the task closes by itself once you review the PR or mark it ready. |
 | `get_human_task` | Reads a task. |
 | `wait_for_human` | Waits for you to answer. |
 | `reply_to_human` | Answers your question on a task. |
@@ -72,9 +49,13 @@ A task can ask for typed answers with `fields`, hold several similar tasks with 
 
 ## Inbox
 
-Open `http://127.0.0.1:8765/`. The tools start the inbox if it isn't running, and it logs to `inbox.log` in `data_dir`. It listens on `127.0.0.1` only and has no auth, so add your own before you expose it. To use it from another machine, forward the port, for example with `ssh -L 8765:127.0.0.1:8765 <host>`.
+Open `http://127.0.0.1:8765/`. The tools start the inbox if it isn't running, and it logs to `inbox.log` in `data_dir`. It listens on `127.0.0.1` only and has no auth, so add your own before you expose it.
 
-Under "What you can do", add a note to a capability, like "I can't paste". Agents get it with the capability.
+Answer a task with Done, I don't care (the agent decides), Need more info, Not now or Can't do this. A task shows "No agent is waiting" once its session is gone.
+
+A task with a `pr` closes by itself when you review the PR or mark it ready on GitHub, and is cancelled if the PR closes unmerged. The inbox checks every 5 minutes with `gh`, logged in.
+
+Under "Capabilities", add a note to a capability, like "I can't paste", and list what its tasks must include, one per line. Agents get both with the capability. If a task misses something, press Need more info.
 
 ## Config
 
@@ -85,7 +66,9 @@ Under "What you can do", add a note to a capability, like "I can't paste". Agent
 | `human` | your login name | Your name. |
 | `port` | `8765` | Inbox port. |
 | `data_dir` | `~/.local/share/human-mcp` | Database, attached files and the inbox log. |
-| `notify_command` | none | Command to run for each new task, as a list. `{title}` and `{url}` are filled in, for example `["notify-send", "{title}", "{url}"]`. |
+| `notify_command` | none | Command to run for each batch of new tasks, as a list. `{title}` and `{url}` are filled in, for example `["notify-send", "{title}", "{url}"]`. |
+| `notify_batch_seconds` | `60` | New tasks within this many seconds share one notification. |
+| `public_url` | none | Inbox address to use in links, for example `https://inbox.example.com`. The inbox still listens on `127.0.0.1` and has no auth, so put your own auth in front of it, covering the agent API too. |
 | `default_ttl_hours` | `24` | Hours before an unfinished task expires. |
 | `wait_seconds` | `45` | How long one `wait_for_human` call waits. Keep it under the client's tool timeout. |
 | `attachment_inline_max_bytes` | `1048576` | Largest file sent back inline. Larger files come back as a path. |

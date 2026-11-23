@@ -77,8 +77,10 @@ async def connect(tools: HumanTools, wakes: bool = False) -> AsyncIterator[Agent
 async def notified(store: Store, *command: str) -> AsyncIterator[tuple[Agent, list[list[str]]]]:
     commands: list[list[str]] = []
     notify = command_notifier(lambda: Config(notify_command=list(command)), run=commands.append)
-    async with connect(HumanTools(store, Config(), notify)) as agent:
+    async with connect(HumanTools(store, Config())) as agent:
         yield agent, commands
+    if alert := store.take_alert(0):
+        notify(alert)
 
 
 @pytest.fixture

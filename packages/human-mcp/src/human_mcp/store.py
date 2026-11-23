@@ -2,7 +2,7 @@ import itertools
 import secrets
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, get_args
 
@@ -32,7 +32,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.ext.hybrid import hybrid_property
+from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
@@ -45,6 +45,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.schema import CreateTable
 
 from human_mcp.models import (
+    Alert,
     Answer,
     Author,
     Capabilities,
@@ -54,6 +55,7 @@ from human_mcp.models import (
     InboxTask,
     OpenStatus,
     Pending,
+    PrDoneWhen,
     Status,
     Task,
     TaskChanges,
@@ -65,7 +67,7 @@ from human_mcp.models import (
 
 SECONDS_PER_HOUR = 3600
 FORM = TypeAdapter(list[FormField])
-AGENT_WAITING_SECONDS = 60
+ORPHANED_SECONDS = 5 * 60
 PROGRESS_SECONDS = 15
 WaitProgress = Callable[[float], Awaitable[None]]
 RECENT_SECONDS = 24 * SECONDS_PER_HOUR
@@ -87,6 +89,7 @@ class CapabilityRecord(Record):
     can: Mapped[bool]
     created_at: Mapped[float]
     notes: Mapped[str] = mapped_column(default="")
+    required: Mapped[list[str]] = mapped_column(JSON, default=list)
 
 
 class GroupRecord(Record):
@@ -134,10 +137,13 @@ class TaskRecord(Record):
     expires_at: Mapped[float]
     last_waited_at: Mapped[float | None]
     agent_read_at: Mapped[float | None]
+    notified_at: Mapped[float | None]
     fields: Mapped[list[Any]] = mapped_column(JSON, default=list)
     answers: Mapped[dict[str, Answer] | None] = mapped_column(JSON(none_as_null=True))
     group_id: Mapped[str | None] = mapped_column(ForeignKey("task_groups.id"))
     after: Mapped[str | None]
+    pr: Mapped[str | None]
+    pr_done_when: Mapped[PrDoneWhen | None]
 
     group: Mapped[GroupRecord | None] = relationship(back_populates="tasks")
     messages: Mapped[list[MessageRecord]] = relationship(order_by=MessageRecord.id)
@@ -159,9 +165,29 @@ class TaskRecord(Record):
     def needs_agent(self) -> bool:
         return self.status not in get_args(WithHuman)
 
-    @property
+    @hybrid_property
     def unread(self) -> bool:
         return self.agent_read_at is None or self.agent_read_at < self.updated_at
+
+    @unread.inplace.expression
+    @classmethod
+    def _unread_expression(cls) -> ColumnElement[bool]:
+        return cls.agent_read_at.is_(None) | (cls.agent_read_at < cls.updated_at)
+
+    @hybrid_method
+    def orphaned(self, cutoff: float) -> bool:
+        if self.status == "needs_info":
+            return self.unread and self.updated_at < cutoff
+        waited = self.last_waited_at or self.created_at
+        return self.status in get_args(WithHuman) and waited < cutoff
+
+    @orphaned.expression
+    @classmethod
+    def _orphaned_expression(cls, cutoff: float) -> ColumnElement[bool]:
+        waited = func.coalesce(cls.last_waited_at, cls.created_at)
+        return ((cls.status == "needs_info") & cls.unread & (cls.updated_at < cutoff)) | (
+            cls.status.in_(get_args(WithHuman)) & (waited < cutoff)
+        )
 
     @property
     def question_read(self) -> bool:
@@ -198,6 +224,13 @@ SQLITE_MASTER = table("sqlite_master", column("name", String), column("sql", Str
 
 def task_or_member(task_id: str) -> ColumnElement[bool]:
     return or_(TaskRecord.id == task_id, TaskRecord.group_id == task_id)
+
+
+class WatchedPr(NamedTuple):
+    task_id: str
+    pr: str
+    done_when: PrDoneWhen
+    created_at: float
 
 
 class Upload(NamedTuple):
@@ -238,7 +271,10 @@ def as_stored(column: Column[Any]) -> ColumnElement[Any]:
 
 
 def upgraded(row: dict[str, Any]) -> dict[str, Any]:
-    return row | RENAMED_OUTCOMES.get((row.get("status"), row.get("decline_kind")), {})
+    renamed = RENAMED_OUTCOMES.get((row.get("status"), row.get("decline_kind")), {})
+    if "status" in row and "notified_at" not in row:
+        renamed = renamed | {"notified_at": row["updated_at"]}
+    return row | renamed
 
 
 class Store:
@@ -261,6 +297,19 @@ class Store:
         event.listen(engine, "connect", use_wal_and_foreign_keys)
         self._sessions = sessionmaker(engine, expire_on_commit=False)
         self._migrate()
+
+    def claim_orphans(self, cwd: str | None, session: str, session_label: str | None) -> None:
+        task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
+        orphans = select(task_or_group).where(
+            TaskRecord.human == self.human,
+            TaskRecord.cwd == cwd,
+            TaskRecord.open,
+            TaskRecord.session.is_distinct_from(session),
+            TaskRecord.orphaned(self._clock() - ORPHANED_SECONDS),
+        )
+        self._update(
+            task_or_group.in_(orphans), settle=True, session=session, session_label=session_label
+        )
 
     def capabilities(self, cwd: str | None = None, session: str | None = None) -> Capabilities:
         return Capabilities(
@@ -286,12 +335,12 @@ class Store:
                 )
             )
 
-    def note_capability(self, capability_id: str, notes: str) -> None:
+    def update_capability(self, capability_id: str, **changes: str | list[str]) -> None:
         with self._sessions.begin() as session:
             session.execute(
                 update(CapabilityRecord)
                 .where(CapabilityRecord.id == capability_id)
-                .values(notes=notes)
+                .values(**changes)
             )
 
     def remove_capability(self, capability_id: str) -> None:
@@ -328,11 +377,14 @@ class Store:
         now = self._clock()
         with self._sessions.begin() as session:
             self._settle(session)
-            saved = set(
-                session.scalars(
-                    select(CapabilityRecord.id).where(CapabilityRecord.human == self.human)
+            saved = {
+                saved_id: required
+                for saved_id, required in session.execute(
+                    select(CapabilityRecord.id, CapabilityRecord.required).where(
+                        CapabilityRecord.human == self.human
+                    )
                 )
-            )
+            }
             tasks = session.scalars(
                 select(TaskRecord)
                 .where(
@@ -351,15 +403,65 @@ class Store:
                     task,
                     follows=task.after and self._task(session, task.after),
                     capability_saved=capability_id(task.capability) in saved,
+                    capability_required=saved.get(capability_id(task.capability), []),
                     age_seconds=now - task.created_at,
-                    agent_waiting=(task.last_waited_at or task.created_at)
-                    > now - AGENT_WAITING_SECONDS,
+                    agent_waiting=not task.orphaned(now - ORPHANED_SECONDS),
                 )
                 for task in sorted(
                     tasks,
                     key=lambda task: first_created[task.queue],
                 )
             ]
+
+    def take_alert(self, batch_seconds: float) -> Alert | None:
+        now = self._clock()
+        mine = TaskRecord.human == self.human
+        with self._sessions.begin() as session:
+            self._settle(session)
+            last = session.scalar(select(func.max(TaskRecord.notified_at)).where(mine))
+            if last is not None and last > now - batch_seconds:
+                return None
+            tasks = session.scalars(
+                select(TaskRecord)
+                .where(mine, TaskRecord.status == "pending", TaskRecord.notified_at.is_(None))
+                .order_by(TaskRecord.number)
+            ).all()
+            units: dict[str, TaskRecord] = {}
+            for task in tasks:
+                task.notified_at = now
+                units.setdefault(task.group_id or task.id, task)
+            if not units:
+                return None
+            first, *more = units.values()
+            title = first.group_title or first.title
+            return Alert(title=f"{title} and {len(more)} more" if more else title, task_id=first.id)
+
+    async def alerts(self, batch_seconds: Callable[[], float]) -> AsyncIterator[Alert]:
+        while True:
+            if alert := self.take_alert(batch_seconds()):
+                yield alert
+            await self._sleep(self._poll_seconds)
+
+    def watched_prs(self) -> list[WatchedPr]:
+        with self._sessions.begin() as session:
+            self._settle(session)
+            rows = session.execute(
+                select(
+                    TaskRecord.id, TaskRecord.pr, TaskRecord.pr_done_when, TaskRecord.created_at
+                ).where(
+                    TaskRecord.human == self.human,
+                    TaskRecord.pr.is_not(None),
+                    TaskRecord.status.in_(["pending", "needs_info"]),
+                )
+            )
+            return [
+                WatchedPr(task_id, pr, done_when, created_at)
+                for task_id, pr, done_when, created_at in rows
+                if pr and done_when
+            ]
+
+    def close_by_pr(self, task_id: str, status: Literal["done", "cancelled"], text: str) -> bool:
+        return self._close(task_id, status, f"Closed by itself: {text}")
 
     def task(self, task_id: str) -> Task | None:
         with self._sessions.begin() as session:
@@ -517,6 +619,7 @@ class Store:
                 case(
                     *((func.max(TaskRecord.status == status), status) for status in GROUP_RANK)
                 ).label("status"),
+                func.max(TaskRecord.orphaned(self._clock() - ORPHANED_SECONDS)).label("orphaned"),
             )
             .outerjoin(TaskRecord.group)
             .where(TaskRecord.human == self.human, TaskRecord.cwd == cwd, TaskRecord.open)

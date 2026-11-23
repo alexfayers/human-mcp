@@ -74,7 +74,7 @@ def test_inbox_daemon_stops_promptly_while_an_agent_waits_on_a_task(tmp_path: Pa
         ),
         ttl_hours=1,
     )
-    server = inbox_server(config)
+    server = inbox_server(config, lambda: config)
     running = threading.Thread(target=server.run)
     running.start()
     while not server.started:

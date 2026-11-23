@@ -4,6 +4,7 @@ import pytest
 from conftest import INBOX_URL, Agent, Clock, notified
 from starlette.testclient import TestClient
 
+from human_mcp.models import Alert
 from human_mcp.store import Store
 
 pytestmark = pytest.mark.anyio
@@ -103,6 +104,13 @@ async def test_human_is_alerted_once_for_a_group(store: Store) -> None:
         _, (first, _, _) = await file_reviews(agent)
 
     assert commands == [["notify-send", "Review 3 PRs", f"{INBOX_URL}#{first}"]]
+
+
+async def test_a_group_counts_as_one_task_in_a_shared_alert(agent: Agent, store: Store) -> None:
+    _, (first, _, _) = await file_reviews(agent)
+    await agent.request()
+
+    assert store.take_alert(0) == Alert(title="Review 3 PRs and 1 more", task_id=first)
 
 
 async def test_inbox_shows_each_task_with_its_group_and_place_in_it(

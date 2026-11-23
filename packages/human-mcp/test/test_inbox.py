@@ -8,8 +8,8 @@ from mcp.types import ImageContent
 from starlette.testclient import TestClient
 
 from human_mcp.config import Config
-from human_mcp.inbox.app import updates
-from human_mcp.store import AGENT_WAITING_SECONDS, Store
+from human_mcp.inbox.app import create_app, updates
+from human_mcp.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools
 
 pytestmark = pytest.mark.anyio
@@ -57,6 +57,9 @@ async def test_other_websites_cannot_answer_tasks(
     assert (
         client.post("/capabilities", data={"summary": "Forged"}, headers=headers).status_code == 403
     )
+    assert (
+        client.post("/capabilities/forged", data={"notes": "x"}, headers=headers).status_code == 403
+    )
     assert (await agent("get_human_task", task_id=task_id))["status"] == "pending"
 
 
@@ -74,6 +77,23 @@ async def test_the_inbox_page_and_tunnels_to_it_can_answer_tasks(
     answer = {"action": "done", "text": "Done"}
 
     assert client.post(f"/tasks/{task_id}", data=answer, headers=headers).status_code == 200
+
+
+async def test_inbox_answers_on_its_public_url_only_when_configured(
+    store: Store, agent: Agent
+) -> None:
+    task_id = await agent.request()
+    hosts = Config.model_validate({"public_url": "https://inbox.example.com/human"}).inbox_hosts
+    public = "https://inbox.example.com"
+    answer = {"action": "done", "text": "Done"}
+
+    assert TestClient(create_app(store), base_url=public).get("/").status_code == 400
+    assert (
+        TestClient(create_app(store, hosts), base_url=public)
+        .post(f"/tasks/{task_id}", data=answer, headers={"Origin": public})
+        .status_code
+        == 200
+    )
 
 
 async def test_agent_gets_the_result_the_human_submits(client: TestClient, agent: Agent) -> None:
@@ -179,13 +199,56 @@ async def test_human_leaves_notes_on_a_capability_for_agents(
     token = await agent.token()
 
     inbox = client.post(
-        "/capabilities/run-scripts-on-the-ops-box/notes", data={"notes": "I can't paste."}
+        "/capabilities/run-scripts-on-the-ops-box", data={"notes": "I can't paste."}
     ).text
 
     capabilities = await agent("list_human_capabilities")
     assert capabilities["cannot"][0]["notes"] == "I can't paste."
     assert capabilities["token"] == token
     assert "I can&#39;t paste." in inbox
+
+
+async def test_human_lists_what_agents_must_include_for_a_capability(
+    client: TestClient, agent: Agent
+) -> None:
+    client.post("/capabilities", data={"summary": "Run scripts on the ops box", "can": "yes"})
+    token = await agent.token()
+
+    client.post(
+        "/capabilities/run-scripts-on-the-ops-box",
+        data={"required": "the script\n\n the account \n"},
+    )
+
+    capabilities = await agent("list_human_capabilities")
+    assert capabilities["can"][0]["required"] == ["the script", "the account"]
+    assert capabilities["token"] == token
+
+
+async def test_human_cannot_list_more_than_ten_required_items(
+    client: TestClient, agent: Agent
+) -> None:
+    client.post("/capabilities", data={"summary": "Run scripts on the ops box", "can": "yes"})
+    too_many = "\n".join(f"item {number}" for number in range(11))
+
+    response = client.post("/capabilities/run-scripts-on-the-ops-box", data={"required": too_many})
+
+    assert response.status_code == 400
+    assert (await agent("list_human_capabilities"))["can"][0]["required"] == []
+
+
+async def test_task_card_shows_what_its_capability_requires(
+    client: TestClient, agent: Agent
+) -> None:
+    client.post("/capabilities", data={"summary": "Run scripts on the ops box", "can": "yes"})
+    client.post(
+        "/capabilities/run-scripts-on-the-ops-box", data={"required": "the script\nthe account"}
+    )
+    await agent.request(capability="Run scripts on the ops box")
+    await agent.request(capability="Read logs")
+
+    page = client.get("/").text
+    assert page.count("Should include:") == 1
+    assert "Should include: the script · the account" in page
 
 
 async def test_human_and_agent_talk_before_the_task_is_done(
@@ -201,6 +264,22 @@ async def test_human_and_agent_talk_before_the_task_is_done(
     assert asked["status"] == "needs_info"
     assert '<li class="human">Which region?</li><li class="agent">Ireland</li>' in page
     assert "The agent answered" in page
+    assert "Need more info" in page
+    assert '<a href="#capabilities">Capabilities</a>' in page
+    assert "Send to agent" not in page
+
+
+async def test_human_who_does_not_care_lets_the_agent_decide(
+    client: TestClient, agent: Agent
+) -> None:
+    task_id = await agent.request(fields=FORM)
+    assert "I don't care" in client.get("/").text
+
+    assert reply(client, task_id, "dont_care", text="Either is fine.") == 200
+
+    task = await agent("get_human_task", task_id=task_id)
+    assert task["status"] == "done"
+    assert task["result_text"] == "The human has no preference. Decide yourself. Either is fine."
 
 
 async def test_agent_changes_the_task_the_human_sent_back(client: TestClient, agent: Agent) -> None:
@@ -490,8 +569,46 @@ async def test_inbox_keeps_tasks_no_agent_is_waiting_on(
     client: TestClient, agent: Agent, clock: Clock
 ) -> None:
     task_id = await agent.request()
-    clock.now += AGENT_WAITING_SECONDS + 1
+    assert "No agent is waiting" not in client.get("/").text
+    clock.now += ORPHANED_SECONDS + 1
 
     page = client.get("/").text
 
     assert f'<article class="task" id="{task_id}"' in page
+    assert "No agent is waiting" in page
+
+
+async def test_inbox_knows_no_agent_waits_on_an_abandoned_task(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    await agent.request()
+    clock.now += ORPHANED_SECONDS - 1
+    [waited] = store.inbox()
+    clock.now += 2
+    [abandoned] = store.inbox()
+
+    assert waited.agent_waiting and not abandoned.agent_waiting
+
+
+async def test_a_watching_add_on_keeps_its_task_claimed(
+    client: TestClient, store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    clock.now += ORPHANED_SECONDS
+    client.get(f"/api/agent/tasks/{task_id}?wait=60")
+
+    [task] = store.inbox()
+    assert task.agent_waiting
+
+
+async def test_inbox_knows_no_agent_read_the_question(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    clock.now += ORPHANED_SECONDS
+    store.ask(task_id, "Which region?")
+    [asked] = store.inbox()
+    clock.now += ORPHANED_SECONDS + 1
+    [unread] = store.inbox()
+
+    assert asked.agent_waiting and not unread.agent_waiting

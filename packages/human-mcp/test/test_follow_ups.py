@@ -3,6 +3,7 @@ from conftest import TASK, Agent, notified
 from starlette.testclient import TestClient
 from test_inbox import reply
 
+from human_mcp.models import Alert
 from human_mcp.store import Store
 
 pytestmark = pytest.mark.anyio
@@ -82,3 +83,11 @@ async def test_human_is_not_alerted_to_a_follow_up_that_waits(store: Store) -> N
         await file_chain(agent)
 
     assert commands == [["notify-send", LOG_IN["title"]]]
+
+
+async def test_human_is_alerted_when_a_follow_up_is_released(agent: Agent, store: Store) -> None:
+    first, follow_up = await file_chain(agent)
+    store.take_alert(0)
+    store.complete(first, "", answers={"ok": True})
+
+    assert store.take_alert(0) == Alert(title=TASK["title"], task_id=follow_up)

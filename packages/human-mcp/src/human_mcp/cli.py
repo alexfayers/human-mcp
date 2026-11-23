@@ -13,9 +13,11 @@ from typing import Any
 import uvicorn
 
 from human_mcp.config import HOST, Config, load_config, private_data_dir
-from human_mcp.inbox.app import AGENT_TASK_PATH, MAX_AGENT_WAIT_SECONDS, create_app
+from human_mcp.inbox.app import AGENT_TASK_PATH, MAX_AGENT_WAIT_SECONDS, Notify, create_app
+from human_mcp.inbox.github import PrWatcher
+from human_mcp.models import Alert
 from human_mcp.store import Store
-from human_mcp.tools import STAMPED_TOOLS, HumanTools, Notify, create_server, instructions
+from human_mcp.tools import STAMPED_TOOLS, HumanTools, create_server, instructions
 
 SERVE = [sys.executable, "-m", "human_mcp.cli", "serve"]
 INBOX_LOG = "inbox.log"
@@ -48,9 +50,11 @@ def run_detached(command: list[str], log: Path | None = None) -> None:
 def command_notifier(
     config: Callable[[], Config] = load_config, run: Callable[[list[str]], object] = run_detached
 ) -> Notify:
-    def notify(title: str, url: str) -> None:
-        if command := config().notify_command:
-            run([part.replace("{title}", title).replace("{url}", url) for part in command])
+    def notify(alert: Alert) -> None:
+        settings = config()
+        if command := settings.notify_command:
+            url = settings.task_url(alert.task_id)
+            run([part.replace("{title}", alert.title).replace("{url}", url) for part in command])
 
     return notify
 
@@ -126,10 +130,17 @@ def watch_task(
     return None
 
 
-def inbox_server(config: Config) -> uvicorn.Server:
+def inbox_server(config: Config, reload: Callable[[], Config] = load_config) -> uvicorn.Server:
+    store = open_store(config)
     return uvicorn.Server(
         uvicorn.Config(
-            create_app(open_store(config)),
+            create_app(
+                store,
+                config.inbox_hosts,
+                command_notifier(reload),
+                lambda: reload().notify_batch_seconds,
+                PrWatcher(store),
+            ),
             host=HOST,
             port=config.port,
             timeout_graceful_shutdown=SHUTDOWN_GRACE_SECONDS,
@@ -143,9 +154,7 @@ def serve(config: Config) -> None:
 
 def stdio(config: Config) -> None:
     ensure_inbox(config)
-    tools = HumanTools(
-        open_store(config), config, command_notifier(), inbox=lambda: ensure_inbox(config)
-    )
+    tools = HumanTools(open_store(config), config, inbox=lambda: ensure_inbox(config))
     create_server(tools, wakes=os.environ.get(WAKES_ENV) == "1").run("stdio")
 
 

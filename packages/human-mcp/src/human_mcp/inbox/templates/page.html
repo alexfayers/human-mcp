@@ -13,9 +13,9 @@
 <body hx-ext="sse, morph">
 <main>
 <nav class="top">
-  <a class="quiet" href="#">Tasks</a>
-  <a class="quiet" href="#recent">Recent</a>
-  <a class="quiet" href="#capabilities">What you can do</a>
+  <div class="tabs">
+    <a href="#">Tasks</a><a href="#recent">Recent</a><a href="#capabilities">Capabilities</a>
+  </div>
   <button id="enable-notifications" class="quiet" hidden>Turn on notifications</button>
 </nav>
 <div id="inbox" sse-connect="/events" sse-swap="inbox" hx-swap="morph:innerHTML">

@@ -18,6 +18,8 @@ Status = Literal[OpenStatus, "done", "declined", "cancelled", "expired"]
 Urgency = Literal["blocking", "whenever"]
 DeclineKind = Literal["cannot", "not_now"]
 Author = Literal["human", "agent"]
+PrDoneWhen = Literal["ready", "reviewed"]
+PrUrl = Annotated[str, StringConstraints(pattern=r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$")]
 
 MAX_STEPS = 3
 MAX_ITEMS = 10
@@ -78,6 +80,7 @@ Words = Annotated[str, words()]
 Title = Annotated[str, words(80)]
 Note = Annotated[str, words(160)]
 Label = Annotated[str, words(60)]
+RequiredItems = Annotated[list[Label], Field(max_length=MAX_ITEMS)]
 CapabilityName = Annotated[
     str,
     words(60),
@@ -178,6 +181,7 @@ def answers_model(fields: list[FormField]) -> type[Model]:
 class Item(Model):
     title: Title
     steps: Steps = ""
+    pr: PrUrl | None = None
 
 
 Items = Annotated[list[Item], Field(min_length=2, max_length=MAX_ITEMS)]
@@ -191,6 +195,7 @@ class Capability(Model):
     id: str
     summary: str
     notes: str = ""
+    required: list[str] = []
 
 
 CAPABILITY_LIST = TypeAdapter(list[Capability])
@@ -207,6 +212,7 @@ class Pending(Model):
     id: str
     title: str
     status: OpenStatus
+    orphaned: bool = False
 
 
 class Capabilities(Model):
@@ -234,6 +240,8 @@ class TaskRequest(Model):
     after: str | None = None
     session: str | None = None
     session_label: str | None = None
+    pr: str | None = None
+    pr_done_when: PrDoneWhen | None = None
 
     @property
     def session_name(self) -> str | None:
@@ -278,6 +286,7 @@ class Task(Model):
 class InboxTask(TaskRequest, Task):
     follows: Task | None = None
     capability_saved: bool
+    capability_required: list[str]
     group_title: str | None
     group_position: int
     group_size: int
@@ -285,6 +294,11 @@ class InboxTask(TaskRequest, Task):
     agent_waiting: bool
     open: bool
     question_read: bool
+
+
+class Alert(Model):
+    title: str
+    task_id: str
 
 
 class Receipt(Model):
