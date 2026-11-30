@@ -4,15 +4,21 @@ An MCP server that lets agents ask you to do things they can't, like run a query
 
 ## Install
 
-Install the server from a checkout of this repo:
+Install the server from GitHub:
 
 ```sh
-uv tool install ./packages/human-mcp
+uv tool install "git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp"
 ```
 
 uv's tool bin directory (`~/.local/bin` by default) must be on PATH. `uv tool update-shell` adds it.
 
 The server runs with `human-mcp stdio` and starts the inbox if it isn't running.
+
+To run it without installing:
+
+```sh
+uvx --from "git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp" human-mcp stdio
+```
 
 ### Claude Code
 
@@ -31,7 +37,11 @@ From a checkout of this repo:
 pi install ./packages/pi-extension
 ```
 
-The extension also wakes the agent when you finish a task. It runs `human-mcp`, or the command in `HUMAN_MCP_COMMAND`, for the server and for `human-mcp watch`.
+The extension also wakes the agent when you finish a task. It runs `human-mcp`, or the command in `HUMAN_MCP_COMMAND`, for the server and for `human-mcp watch`. To use it without installing, set `HUMAN_MCP_COMMAND` before you start pi:
+
+```sh
+export HUMAN_MCP_COMMAND="uvx --from git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp human-mcp"
+```
 
 ### Other agents
 

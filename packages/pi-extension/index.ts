@@ -64,7 +64,7 @@ export default function (pi: ExtensionAPI) {
 		if (described.code === 0) details = JSON.parse(described.stdout) as AddOnDetails;
 		else {
 			const reason = described.stderr.includes("ENOENT")
-				? `\`${COMMAND}\` not found on PATH. Run \`uv tool install ./packages/human-mcp\` or set \`HUMAN_MCP_COMMAND\`.`
+				? `\`${COMMAND}\` not found on PATH. Run \`uv tool install "git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp"\` or set \`HUMAN_MCP_COMMAND\`.`
 				: described.stderr;
 			ctx.ui.notify(`${NAME}: describe failed, so the agent gets no human-mcp instructions, tool calls are not stamped with the session and answers will not wake it. ${reason}`, "warning");
 		}
