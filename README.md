@@ -4,7 +4,15 @@ An MCP server that lets agents ask you to do things they can't, like run a query
 
 ## Install
 
-The server runs with `uvx human-mcp stdio` and starts the inbox if it isn't running.
+Install the server from a checkout of this repo:
+
+```sh
+uv tool install ./packages/human-mcp
+```
+
+uv's tool bin directory (`~/.local/bin` by default) must be on PATH. `uv tool update-shell` adds it.
+
+The server runs with `human-mcp stdio` and starts the inbox if it isn't running.
 
 ### Claude Code
 
@@ -13,7 +21,7 @@ claude plugin marketplace add alexfayers/human-mcp
 claude plugin install human-mcp@human-mcp
 ```
 
-The plugin also wakes Claude when you finish a task.
+The plugin runs the installed `human-mcp`. It also wakes Claude when you finish a task.
 
 ### pi
 
@@ -23,11 +31,11 @@ From a checkout of this repo:
 pi install ./packages/pi-extension
 ```
 
-The extension also wakes the agent when you finish a task. It waits with `human-mcp watch`, run through the same command as the server.
+The extension also wakes the agent when you finish a task. It runs `human-mcp`, or the command in `HUMAN_MCP_COMMAND`, for the server and for `human-mcp watch`.
 
 ### Other agents
 
-Add an MCP server named `human` that runs `uvx human-mcp stdio`. If the client doesn't pass server instructions to the model, add this rule:
+Add an MCP server named `human` that runs `human-mcp stdio`. If the client doesn't pass server instructions to the model, add this rule:
 
 ```md
 Use request_human only for something you can't do yourself: a command or query you lack access to, a UI check, a login refresh, or an action the human keeps for themselves, like reviewing a PR or marking it ready. Never use it for approvals, permission or choices you can make yourself.

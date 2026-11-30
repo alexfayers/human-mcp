@@ -6,9 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uvx",
+            "command": "human-mcp",
             "args": [
-              "human-mcp",
               "stamp"
             ],
             "timeout": 10
@@ -22,9 +21,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "uvx",
+            "command": "human-mcp",
             "args": [
-              "human-mcp",
               "watch"
             ],
             "asyncRewake": true,

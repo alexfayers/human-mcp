@@ -1,9 +1,8 @@
 {
   "mcpServers": {
     "human": {
-      "command": "uvx",
+      "command": "human-mcp",
       "args": [
-        "human-mcp",
         "stdio"
       ],
       "env": {

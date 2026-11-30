@@ -199,7 +199,8 @@ async def test_claude_hook_runs_stamp_only_on_the_stamped_tools(tools: HumanTool
         for tool in await create_server(tools).list_tools()
         if matcher.fullmatch(f"mcp__plugin_human-mcp_human__{tool.name}")
     } == set(STAMPED_TOOLS)
-    assert stamp["hooks"][0]["args"] == ["human-mcp", "stamp"]
+    hook = stamp["hooks"][0]
+    assert [hook["command"], *hook["args"]] == ["human-mcp", "stamp"]
 
 
 def test_stamp_leaves_tools_that_take_no_session_alone() -> None:

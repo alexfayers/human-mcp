@@ -1,12 +1,12 @@
 // Connects pi to human-mcp and wakes the agent when the human answers a task.
-// Env: HUMAN_MCP_COMMAND (default "uvx human-mcp")
+// Env: HUMAN_MCP_COMMAND (default "human-mcp")
 import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const NAME = "human-mcp";
 const SERVER = "human";
 const TOOL_PREFIX = `mcp__${SERVER}__`;
-const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "uvx human-mcp").split(" ");
+const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "human-mcp").split(" ");
 
 type AddOnDetails = { instructions: string; stamped_tools: string[]; wake_exit_code: number };
 type McpResult = { structuredContent?: { structuredContent?: { id?: string } } };
@@ -62,7 +62,12 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		const described = await pi.exec(COMMAND, [...ARGS, "describe"]);
 		if (described.code === 0) details = JSON.parse(described.stdout) as AddOnDetails;
-		else ctx.ui.notify(`${NAME}: describe failed, so the agent gets no human-mcp instructions, tool calls are not stamped with the session and answers will not wake it. ${described.stderr}`, "warning");
+		else {
+			const reason = described.stderr.includes("ENOENT")
+				? `\`${COMMAND}\` not found on PATH. Run \`uv tool install ./packages/human-mcp\` or set \`HUMAN_MCP_COMMAND\`.`
+				: described.stderr;
+			ctx.ui.notify(`${NAME}: describe failed, so the agent gets no human-mcp instructions, tool calls are not stamped with the session and answers will not wake it. ${reason}`, "warning");
+		}
 	});
 
 	pi.on("before_agent_start", (event) => {
