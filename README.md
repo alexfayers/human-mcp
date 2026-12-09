@@ -37,7 +37,7 @@ From a checkout of this repo:
 pi install ./packages/pi-extension
 ```
 
-The extension also wakes the agent when you finish a task. It runs `human-mcp`, or the command in `HUMAN_MCP_COMMAND`, for the server and for `human-mcp watch`. To use it without installing, set `HUMAN_MCP_COMMAND` before you start pi:
+The extension also wakes the agent when you finish a task. It runs `human-mcp`, or the command in `HUMAN_MCP_COMMAND`, for the server and for `human-mcp watch`. It caches the output of `human-mcp describe` in `~/.cache/human-mcp`, or under `XDG_CACHE_HOME`, and refreshes it on each start. To use it without installing, set `HUMAN_MCP_COMMAND` before you start pi:
 
 ```sh
 export HUMAN_MCP_COMMAND="uvx --from git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp human-mcp"
@@ -107,4 +107,6 @@ uv run ruff check
 uv run ruff format --check
 uv run mypy src test
 uv run pytest
+cd ../pi-extension
+node --test
 ```

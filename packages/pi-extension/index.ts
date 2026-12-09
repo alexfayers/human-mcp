@@ -1,6 +1,9 @@
 // Connects pi to human-mcp and wakes the agent when the human answers a task.
-// Env: HUMAN_MCP_COMMAND (default "human-mcp")
+// Env: HUMAN_MCP_COMMAND (default "human-mcp"), XDG_CACHE_HOME (where the describe output is cached)
 import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const NAME = "human-mcp";
@@ -10,6 +13,41 @@ const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "human-mcp").split(
 
 type AddOnDetails = { instructions: string; stamped_tools: string[]; wake_exit_code: number };
 type McpResult = { structuredContent?: { structuredContent?: { id?: string } } };
+
+function cachePath(): string {
+	return join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), NAME, "pi-describe.json");
+}
+
+// The command line plus the resolved binary's path, size and mtime, so a reinstall misses the cache.
+function commandKey(): string | undefined {
+	const dirs = COMMAND.includes("/") ? [""] : (process.env.PATH ?? "").split(delimiter);
+	for (const dir of dirs) {
+		try {
+			const path = realpathSync(dir ? join(dir, COMMAND) : COMMAND);
+			const stat = statSync(path);
+			if (stat.isFile()) return JSON.stringify([COMMAND, ARGS, path, stat.size, stat.mtimeMs]);
+		} catch {}
+	}
+	return undefined;
+}
+
+function readCache(key: string | undefined): AddOnDetails | undefined {
+	if (!key) return undefined;
+	try {
+		const cached = JSON.parse(readFileSync(cachePath(), "utf8")) as { key?: string; details?: AddOnDetails };
+		return cached.key === key ? cached.details : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function writeCache(key: string | undefined, details: AddOnDetails) {
+	if (!key) return;
+	try {
+		mkdirSync(dirname(cachePath()), { recursive: true });
+		writeFileSync(cachePath(), JSON.stringify({ key, details }));
+	} catch {}
+}
 
 function watch(result: unknown, wakeExitCode: number, signal: AbortSignal): Promise<string | undefined> {
 	return new Promise((resolve) => {
@@ -36,6 +74,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerMcpServer(SERVER, { command: COMMAND, args: [...ARGS, "stdio"], env: { HUMAN_MCP_WAKES: "1" } });
 
 	let details: AddOnDetails | undefined;
+	let describing: Promise<void> | undefined;
 	const watches = new Map<string, AbortController>();
 
 	function stopWatching(taskId: string | undefined) {
@@ -59,18 +98,28 @@ export default function (pi: ExtensionAPI) {
 			);
 	}
 
-	pi.on("session_start", async (_event, ctx) => {
+	// Uses the cached details at once and refreshes them in the background, so pi starts without waiting.
+	pi.on("session_start", (_event, ctx) => {
+		const key = commandKey();
+		details = readCache(key);
+		describing = describe(key, ctx).catch(() => undefined);
+	});
+
+	async function describe(key: string | undefined, ctx: { ui: { notify(message: string, type: "warning"): void } }) {
 		const described = await pi.exec(COMMAND, [...ARGS, "describe"]);
-		if (described.code === 0) details = JSON.parse(described.stdout) as AddOnDetails;
-		else {
+		if (described.code === 0) {
+			details = JSON.parse(described.stdout) as AddOnDetails;
+			writeCache(key, details);
+		} else if (!details) {
 			const reason = described.stderr.includes("ENOENT")
 				? `\`${COMMAND}\` not found on PATH. Run \`uv tool install "git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp"\` or set \`HUMAN_MCP_COMMAND\`.`
 				: described.stderr;
 			ctx.ui.notify(`${NAME}: describe failed, so the agent gets no human-mcp instructions, tool calls are not stamped with the session and answers will not wake it. ${reason}`, "warning");
 		}
-	});
+	}
 
-	pi.on("before_agent_start", (event) => {
+	pi.on("before_agent_start", async (event) => {
+		if (!details) await describing;
 		if (details) event.systemPromptOptions.sections[NAME] = details.instructions;
 	});
 
