@@ -1,7 +1,7 @@
 import math
 import traceback
-from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager, nullcontext
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -19,6 +19,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from human_mcp.config import LOCAL_HOSTS
+from human_mcp.inbox.auth import TokenAuth
 from human_mcp.inbox.github import PrWatcher
 from human_mcp.inbox.view import FIELD_PREFIX, SECRETS, masked, render
 from human_mcp.models import (
@@ -56,16 +57,24 @@ class Reply(BaseModel):
     secrets: Literal["mask", "send"] | None = None
 
 
-def from_this_site(request: Request, hosts: list[str]) -> bool:
+def from_this_site(
+    request: Request, hosts: list[str], origins: Sequence[str], token_required: bool = False
+) -> bool:
     if fetch_site := request.headers.get("sec-fetch-site"):
         return fetch_site in ("same-origin", "none")
     origin = request.headers.get("origin")
-    return origin is None or urlsplit(origin).hostname in hosts
+    if origin is None:
+        return True
+    if not token_required:
+        return urlsplit(origin).hostname in hosts
+    return origin in [*origins, f"{request.url.scheme}://{request.headers.get('host')}"]
 
 
-def same_site_only(endpoint: Endpoint, hosts: list[str]) -> Endpoint:
+def same_site_only(
+    endpoint: Endpoint, hosts: list[str], origins: Sequence[str], token_required: bool = False
+) -> Endpoint:
     async def checked(request: Request) -> Response:
-        if not from_this_site(request, hosts):
+        if not from_this_site(request, hosts, origins, token_required):
             return PlainTextResponse("Answer tasks from the inbox page.", status_code=403)
         return await endpoint(request)
 
@@ -147,6 +156,9 @@ def create_app(
     batch_seconds: Callable[[], float] = lambda: 0,
     watcher: PrWatcher | None = None,
     retry_seconds: float = 5,
+    mcp: Starlette | None = None,
+    token: str | None = None,
+    origins: Sequence[str] = (),
 ) -> Starlette:
     def render_inbox(template: str = "inbox.html") -> str:
         return render(
@@ -160,7 +172,7 @@ def create_app(
         async def rerendered(request: Request) -> Response:
             return await endpoint(request) or HTMLResponse(render_inbox())
 
-        return same_site_only(rerendered, hosts)
+        return same_site_only(rerendered, hosts, origins, token is not None)
 
     async def page(request: Request) -> Response:
         return HTMLResponse(render_inbox("page.html"))
@@ -257,7 +269,8 @@ def create_app(
                 background.start_soon(send_alerts, notify)
             if watcher:
                 background.start_soon(watcher.run)
-            yield
+            async with mcp.router.lifespan_context(mcp) if mcp else nullcontext():
+                yield
             background.cancel_scope.cancel()
 
     return Starlette(
@@ -272,6 +285,10 @@ def create_app(
             Route("/capabilities/{capability_id}", write(edit_capability), methods=["POST"]),
             Route(AGENT_TASK_PATH, agent_task),
             Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
+            *(mcp.routes if mcp else []),
         ],
-        middleware=[Middleware(TrustedHostMiddleware, allowed_hosts=hosts)],
+        middleware=[
+            *([Middleware(TokenAuth, token=token)] if token else []),
+            Middleware(TrustedHostMiddleware, allowed_hosts=["*"] if token else hosts),
+        ],
     )

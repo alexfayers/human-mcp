@@ -1,0 +1,15 @@
+services:
+  human-mcp:
+    image: ghcr.io/alexfayers/human-mcp:latest
+    ports:
+      # Plain HTTP: put a TLS proxy in front to reach it from other hosts.
+      - "127.0.0.1:8765:8765"
+    environment:
+      HUMAN_MCP_TOKEN: ${HUMAN_MCP_TOKEN:?Set HUMAN_MCP_TOKEN}
+      HUMAN_MCP_PUBLIC_URL: ${HUMAN_MCP_PUBLIC_URL:-}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+
+volumes:
+  data:

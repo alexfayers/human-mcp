@@ -1,4 +1,5 @@
 import contextlib
+import http.server
 import json
 import re
 import socket
@@ -6,9 +7,11 @@ import stat
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from human_mcp.cli import (
     WAKE_EXIT_CODE,
@@ -16,6 +19,8 @@ from human_mcp.cli import (
     agent_task_url,
     ensure_inbox,
     fetch_json,
+    health,
+    healthy,
     inbox_server,
     open_store,
     stamped,
@@ -55,6 +60,17 @@ def test_inbox_daemon_starts_when_it_is_not_running_and_logs_to_the_data_folder(
     )
 
     assert started == [([sys.executable, "-m", "human_mcp.cli", "serve"], tmp_path / "inbox.log")]
+
+
+def test_watch_wakes_the_agent_only_with_the_token_the_inbox_expects() -> None:
+    with agent_endpoint("s3cret") as port:
+        once = iter([False, True])
+        rejected = watch_task(HOOK, Config(port=port), ended=lambda: next(once), pause=lambda: None)
+        allowed = watch_task(
+            HOOK, Config(port=port, token=SecretStr("s3cret")), ended=lambda: False
+        )
+
+    assert (rejected, allowed) == (None, "abc done")
 
 
 def test_inbox_daemon_stops_promptly_while_an_agent_waits_on_a_task(tmp_path: Path) -> None:
@@ -261,3 +277,67 @@ def test_add_ons_learn_the_steering_text_and_which_tools_take_the_session() -> N
         "stamped_tools": ["list_human_capabilities", "request_human"],
         "wake_exit_code": WAKE_EXIT_CODE,
     }
+
+
+class Quiet(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@contextlib.contextmanager
+def health_endpoint(status: int) -> Iterator[int]:
+    class Handler(Quiet):
+        def do_GET(self) -> None:
+            self.send_response(status if self.path == "/health" else 404)
+            self.end_headers()
+
+    with served(Handler) as port:
+        yield port
+
+
+@contextlib.contextmanager
+def agent_endpoint(token: str) -> Iterator[int]:
+    class Handler(Quiet):
+        def do_GET(self) -> None:
+            allowed = self.headers.get("Authorization") == f"Bearer {token}"
+            self.send_response(200 if allowed else 401)
+            self.end_headers()
+            if allowed:
+                self.wfile.write(b'{"needs_agent": true, "wake": "abc done"}')
+
+    with served(Handler) as port:
+        yield port
+
+
+@contextlib.contextmanager
+def served(handler: type[http.server.BaseHTTPRequestHandler]) -> Iterator[int]:
+    server = http.server.HTTPServer((HOST, 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server.server_port
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("host", [HOST, "0.0.0.0"])
+def test_health_passes_when_the_inbox_answers_on_loopback(host: str) -> None:
+    with health_endpoint(200) as port:
+        assert healthy(Config(host=host, port=port, token=SecretStr("t")))
+
+
+def test_health_fails_when_the_inbox_answers_with_an_error() -> None:
+    with health_endpoint(500) as port:
+        assert not healthy(Config(port=port))
+
+
+def test_health_fails_when_nothing_is_listening() -> None:
+    assert not healthy(Config(port=unused_port()))
+
+
+@pytest.mark.parametrize(("status", "code"), [(200, 0), (503, 1)])
+def test_health_exits_with_the_result(status: int, code: int) -> None:
+    with health_endpoint(status) as port, pytest.raises(SystemExit) as exit_info:
+        health(Config(port=port))
+
+    assert exit_info.value.code == code

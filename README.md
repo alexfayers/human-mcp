@@ -67,7 +67,7 @@ A task can ask for typed answers with `fields`, hold several similar tasks with 
 
 ## Inbox
 
-Open `http://127.0.0.1:8765/`. The tools start the inbox if it isn't running, and it logs to `inbox.log` in `data_dir`. It listens on `127.0.0.1` only and has no auth, so add your own before you expose it.
+Open `http://127.0.0.1:8765/`. The tools start the inbox if it isn't running, and it logs to `inbox.log` in `data_dir`. By default it listens on `127.0.0.1` only and has no auth. To use it from other hosts, see [Remote use](#remote-use).
 
 Answer a task with Done, I don't care (the agent decides), Need more info, Not now or Can't do this. A task shows "No agent is waiting" once its session is gone.
 
@@ -77,19 +77,65 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 
 ## Config
 
-`~/.config/human-mcp/config.toml`. Every key is optional.
+`~/.config/human-mcp/config.toml`. Every key is optional. An environment variable named `HUMAN_MCP_` plus the key in capitals, such as `HUMAN_MCP_PORT`, overrides the file. In an environment variable, write `notify_command` as one string. It is split like a shell command line.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `human` | your login name | Your name. |
+| `host` | `127.0.0.1` | Address the inbox listens on. A non-loopback value needs a token. |
 | `port` | `8765` | Inbox port. |
+| `token` | none | Secret that agents and the inbox page must present. Required when `host` isn't local. |
 | `data_dir` | `~/.local/share/human-mcp` | Database, attached files and the inbox log. |
 | `notify_command` | none | Command to run for each batch of new tasks, as a list. `{title}` and `{url}` are filled in, for example `["notify-send", "{title}", "{url}"]`. |
 | `notify_batch_seconds` | `60` | New tasks within this many seconds share one notification. |
-| `public_url` | none | Inbox address to use in links, for example `https://inbox.example.com`. The inbox still listens on `127.0.0.1` and has no auth, so put your own auth in front of it, covering the agent API too. |
+| `public_url` | none | Inbox address to use in links, for example `https://inbox.example.com`. The inbox still listens on `host`. Without a `token`, that is `127.0.0.1` with no auth, so put your own auth in front of it, covering the agent API too. |
 | `default_ttl_hours` | `24` | Hours before an unfinished task expires. |
 | `wait_seconds` | `45` | How long one `wait_for_human` call waits. Keep it under the client's tool timeout. |
 | `attachment_inline_max_bytes` | `1048576` | Largest file sent back inline. Larger files come back as a path. |
+
+## Remote use
+
+`human-mcp remote` serves the inbox and the MCP tools in one process, so agents on other hosts can reach them. The tools are at `/mcp` over streamable HTTP. Set `host` to a non-local address, such as `0.0.0.0`, and set a `token`. Without a `token`, the server refuses to start on a non-local `host`.
+
+The `token` protects every path except `/health`:
+
+- Agents send it as `Authorization: Bearer <token>` on `/mcp` and `/api/`.
+- The inbox page asks the browser for a sign-in. Leave the username empty and enter the `token` as the password.
+
+Connect Claude Code with:
+
+```sh
+claude mcp add --transport http human https://inbox.example.com/mcp --header "Authorization: Bearer <token>"
+```
+
+Other agents need an HTTP MCP server with the same URL and header.
+
+Both use plain HTTP, so put a TLS proxy in front on any network you don't trust. Set `public_url` to the address you open in the browser, so links and notifications point to it. The server shows one human's inbox, so each person runs their own. Add-ons that wake the agent, like `human-mcp watch`, reach the inbox on `127.0.0.1` and don't work against a remote server.
+
+### Docker
+
+The image runs `human-mcp remote` on port `8765` for `linux/amd64` and `linux/arm64`. It keeps its data in the `/data` volume and refuses to start without `HUMAN_MCP_TOKEN`. A release tag `vX.Y.Z` publishes `X.Y.Z`, `X.Y` and `latest`, and `main` publishes `nightly`.
+
+1. Make a token: `export HUMAN_MCP_TOKEN=$(openssl rand -hex 32)`
+2. Start the server:
+
+   ```sh
+   docker run -d -p 127.0.0.1:8765:8765 -e HUMAN_MCP_TOKEN -v human-mcp-data:/data ghcr.io/alexfayers/human-mcp:latest
+   ```
+
+   Put a TLS proxy in front before you expose it beyond this host.
+
+3. Open `http://<host>:8765`, leave the username blank, and paste the token as the password.
+4. Add the server to your agent:
+
+   ```sh
+   claude mcp add --transport http human http://<host>:8765/mcp --header "Authorization: Bearer $HUMAN_MCP_TOKEN"
+   ```
+
+- Set `HUMAN_MCP_PUBLIC_URL` to the address you open in the browser.
+- With Compose, set `HUMAN_MCP_TOKEN`, then run `docker compose up -d`. Compose binds `127.0.0.1` only.
+- To build the image yourself, run `docker build -t human-mcp .`.
+- See [Remote use](#remote-use) for TLS, `public_url` and `watch`.
 
 ## Writing an add-on
 

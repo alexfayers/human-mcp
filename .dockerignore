@@ -1,0 +1,7 @@
+*
+!README.md
+!LICENSE
+!packages/human-mcp/pyproject.toml
+!packages/human-mcp/uv.lock
+!packages/human-mcp/hatch_build.py
+!packages/human-mcp/src

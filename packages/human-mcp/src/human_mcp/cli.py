@@ -11,8 +11,11 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
+from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import ValidationError
+from starlette.applications import Starlette
 
-from human_mcp.config import HOST, Config, load_config, private_data_dir
+from human_mcp.config import Config, load_config, private_data_dir
 from human_mcp.inbox.app import AGENT_TASK_PATH, MAX_AGENT_WAIT_SECONDS, Notify, create_app
 from human_mcp.inbox.github import PrWatcher
 from human_mcp.models import Alert
@@ -30,6 +33,7 @@ WAKES_ENV = "HUMAN_MCP_WAKES"
 Fetch = Callable[[str], Mapping[str, object]]
 Ended = Callable[[], bool]
 Pause = Callable[[], None]
+AppFactory = Callable[[Store, Config, Callable[[], Config]], Starlette]
 
 
 def open_store(config: Config) -> Store:
@@ -60,11 +64,16 @@ def command_notifier(
 
 
 def ensure_inbox(config: Config, start: Callable[[list[str], Path], object] = run_detached) -> None:
+    if not healthy(config):
+        start(SERVE, private_data_dir(config.data_dir) / INBOX_LOG)
+
+
+def healthy(config: Config) -> bool:
     try:
         with urllib.request.urlopen(f"{config.base_url}/health", timeout=HEALTH_TIMEOUT_SECONDS):
-            pass
+            return True
     except OSError:
-        start(SERVE, private_data_dir(config.data_dir) / INBOX_LOG)
+        return False
 
 
 def handed_task_id(value: object) -> str | None:
@@ -82,8 +91,11 @@ def handed_task_id(value: object) -> str | None:
     return None
 
 
-def fetch_json(url: str) -> Any:
-    with urllib.request.urlopen(url, timeout=MAX_AGENT_WAIT_SECONDS * 2) as response:
+def fetch_json(url: str, token: str | None = None) -> Any:
+    request = urllib.request.Request(
+        url, headers={"Authorization": f"Bearer {token}"} if token else {}
+    )
+    with urllib.request.urlopen(request, timeout=MAX_AGENT_WAIT_SECONDS * 2) as response:
         return json.load(response)
 
 
@@ -110,7 +122,7 @@ def session_ended() -> Ended:
 def watch_task(
     hook: Mapping[str, object],
     config: Config,
-    fetch: Fetch = fetch_json,
+    fetch: Fetch | None = None,
     *,
     ended: Ended,
     pause: Pause = lambda: time.sleep(RETRY_SECONDS),
@@ -119,6 +131,7 @@ def watch_task(
     if task_id is None:
         return None
     url = agent_task_url(config, task_id)
+    fetch = fetch or (lambda address: fetch_json(address, config.token_value))
     while not ended():
         try:
             task = fetch(url)
@@ -130,18 +143,43 @@ def watch_task(
     return None
 
 
-def inbox_server(config: Config, reload: Callable[[], Config] = load_config) -> uvicorn.Server:
-    store = open_store(config)
+def inbox_app(
+    store: Store, config: Config, reload: Callable[[], Config], mcp: Starlette | None = None
+) -> Starlette:
+    return create_app(
+        store,
+        config.inbox_hosts,
+        command_notifier(reload),
+        lambda: reload().notify_batch_seconds,
+        PrWatcher(store),
+        mcp=mcp,
+        token=config.token_value,
+        origins=config.inbox_origins,
+    )
+
+
+def remote_app(
+    store: Store, config: Config, reload: Callable[[], Config] = load_config
+) -> Starlette:
+    tools = HumanTools(store, config)
+    server = create_server(tools, wakes=os.environ.get(WAKES_ENV) == "1")
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    mcp = server.streamable_http_app(
+        host=config.host, transport_security=security if config.token else None
+    )
+    return inbox_app(store, config, reload, mcp)
+
+
+def inbox_server(
+    config: Config,
+    reload: Callable[[], Config] = load_config,
+    app_factory: AppFactory = inbox_app,
+) -> uvicorn.Server:
+    app = app_factory(open_store(config), config, reload)
     return uvicorn.Server(
         uvicorn.Config(
-            create_app(
-                store,
-                config.inbox_hosts,
-                command_notifier(reload),
-                lambda: reload().notify_batch_seconds,
-                PrWatcher(store),
-            ),
-            host=HOST,
+            app,
+            host=config.host,
             port=config.port,
             timeout_graceful_shutdown=SHUTDOWN_GRACE_SECONDS,
         )
@@ -150,6 +188,10 @@ def inbox_server(config: Config, reload: Callable[[], Config] = load_config) -> 
 
 def serve(config: Config) -> None:
     inbox_server(config).run()
+
+
+def serve_remote(config: Config) -> None:
+    inbox_server(config, app_factory=remote_app).run()
 
 
 def stdio(config: Config) -> None:
@@ -167,6 +209,10 @@ def watch(config: Config) -> None:
 
 def describe(config: Config) -> None:
     print(json.dumps(add_on_details()))
+
+
+def health(config: Config) -> None:
+    sys.exit(0 if healthy(config) else 1)
 
 
 def stamped(hook: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -188,9 +234,14 @@ def stamp(config: Config) -> None:
 
 COMMANDS = {
     "serve": (serve, "run the inbox daemon"),
+    "remote": (
+        serve_remote,
+        "serve the inbox and /mcp over HTTP for other hosts (needs HUMAN_MCP_TOKEN)",
+    ),
     "stdio": (stdio, "serve the tools over stdio, starting the inbox if needed"),
     "watch": (watch, "wake the agent when the task in a hook payload needs it"),
     "describe": (describe, "print the steering text and stamped tools as JSON"),
+    "health": (health, "exit 0 if the inbox on this host answers /health, else 1"),
     "stamp": (stamp, "add the session to a tool call in a PreToolUse hook payload"),
 }
 
@@ -201,7 +252,14 @@ def main() -> None:
     for name, (_, summary) in COMMANDS.items():
         commands.add_parser(name, help=summary)
     command, _ = COMMANDS[parser.parse_args().command]
-    command(load_config())
+    try:
+        config = load_config()
+    except ValidationError as error:
+        first = error.errors()[0]
+        message = first["msg"].removeprefix("Value error, ")
+        field = ".".join(map(str, first["loc"]))
+        raise SystemExit(f"{field}: {message}" if field else message) from None
+    command(config)
 
 
 if __name__ == "__main__":
