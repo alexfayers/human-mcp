@@ -1,4 +1,7 @@
-from collections.abc import AsyncIterator
+import socket
+import threading
+import time
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -8,13 +11,14 @@ from mcp import Client
 from mcp.types import CallToolResult, Implementation, TextContent
 from starlette.testclient import TestClient
 
-from human_mcp.cli import command_notifier
-from human_mcp.config import Config
+from human_mcp.cli import command_notifier, inbox_server, remote_app
+from human_mcp.config import HOST, Config
 from human_mcp.inbox.app import create_app
 from human_mcp.store.store import Store
 from human_mcp.tools import HumanTools, create_server
 
 INBOX_URL = Config().inbox_url
+TOKEN = "s3cret"
 PNG = b"\x89PNG\r\n\x1a\n"
 SCREENSHOT = ("files", ("graph.png", PNG, "image/png"))
 TASK = {
@@ -120,3 +124,21 @@ def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("HUMAN_MCP_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("HUMAN_MCP_TOKEN", raising=False)
     return tmp_path
+
+
+@pytest.fixture
+def server_url(tmp_path: Path) -> Iterator[str]:
+    with socket.socket() as probe:
+        probe.bind((HOST, 0))
+        port: int = probe.getsockname()[1]
+    config = Config.model_validate(
+        {"port": port, "token": TOKEN, "data_dir": tmp_path / "server", "human": "ada"}
+    )
+    server = inbox_server(config, lambda: config, app_factory=remote_app)
+    running = threading.Thread(target=server.run)
+    running.start()
+    while not server.started:
+        time.sleep(0.01)
+    yield f"http://{HOST}:{port}"
+    server.should_exit = True
+    running.join(timeout=5)

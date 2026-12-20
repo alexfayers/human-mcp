@@ -1,11 +1,13 @@
 import os
 import stat
+import tomllib
 from pathlib import Path
 
 import pytest
+import tomli_w
 from pydantic import SecretStr, ValidationError
 
-from human_mcp.config import Config, load_config
+from human_mcp.config import Config, load_config, save_settings
 
 TOKEN = "s3cret"
 
@@ -28,6 +30,18 @@ def test_environment_sets_the_config_in_a_container(
     config = load_config(tmp_path / "missing.toml")
     assert (config.host, config.port, config.data_dir) == ("0.0.0.0", 9000, tmp_path / "data")
     assert config.token and config.token.get_secret_value() == TOKEN
+
+
+def test_config_and_data_follow_the_xdg_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_home, data_home = tmp_path / "config", tmp_path / "data"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
+    (config_home / "human-mcp").mkdir(parents=True)
+    (config_home / "human-mcp" / "config.toml").write_text('human = "ada"\n')
+    config = load_config()
+    assert (config.human, config.data_dir) == ("ada", data_home / "human-mcp")
 
 
 def test_environment_sets_the_notify_command_as_a_shell_style_list(
@@ -169,3 +183,28 @@ def test_remote_uses_the_token_a_racing_process_saved_after_the_empty_file_goes(
 
     monkeypatch.setattr(os, "link", lose_the_second_race)
     assert load_config(container / "missing.toml", create_token=True).token_value == "winner"
+
+
+def test_saving_settings_makes_an_existing_config_private(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('server_url = "http://old"\n')
+    path.chmod(0o644)
+    save_settings({"token": TOKEN}, path)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert tomllib.loads(path.read_text()) == {"server_url": "http://old", "token": TOKEN}
+
+
+def test_a_failed_save_leaves_the_old_config_intact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text('server_url = "http://old"\n')
+
+    def broken_dump(*_: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(tomli_w, "dump", broken_dump)
+    with pytest.raises(OSError, match="disk full"):
+        save_settings({"token": TOKEN}, path)
+    assert path.read_text() == 'server_url = "http://old"\n'
+    assert [entry.name for entry in tmp_path.iterdir()] == ["config.toml"]

@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import argparse
+import getpass
 import json
 import os
 import select
@@ -10,20 +13,28 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError
 
-import uvicorn
-from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, ValidationError
-from starlette.applications import Starlette
 
-from human_mcp.config import Config, ConfigError, load_config, private_data_dir
-from human_mcp.inbox.app import AGENT_TASK_PATH, MAX_AGENT_WAIT_SECONDS, Notify, create_app
-from human_mcp.inbox.github import PrWatcher
-from human_mcp.models import Alert
-from human_mcp.store.store import Store
-from human_mcp.tools import STAMPED_TOOLS, HumanTools, create_server, instructions
+from human_mcp.config import (
+    AGENT_TASK_PATH,
+    MAX_AGENT_WAIT_SECONDS,
+    Config,
+    ConfigError,
+    load_config,
+    private_data_dir,
+    save_settings,
+)
+from human_mcp.models import STAMPED_TOOLS, Alert
+
+if TYPE_CHECKING:
+    import uvicorn
+    from starlette.applications import Starlette
+
+    from human_mcp.inbox.app import Notify
+    from human_mcp.store.store import Store
 
 SERVE = [sys.executable, "-m", "human_mcp.cli", "serve"]
 INBOX_LOG = "inbox.log"
@@ -32,14 +43,17 @@ SHUTDOWN_GRACE_SECONDS = 1
 FETCH_TIMEOUT_SECONDS = MAX_AGENT_WAIT_SECONDS * 2
 RETRY_SECONDS = 5
 WAKE_EXIT_CODE = 2
+CONNECT_PROBE_TASK = "connect"
 
 Fetch = Callable[[str], Mapping[str, object]]
 Ended = Callable[[], bool]
 Pause = Callable[[], None]
-AppFactory = Callable[[Store, Config, Callable[[], Config]], Starlette]
+AppFactory = Callable[["Store", Config, Callable[[], Config]], "Starlette"]
 
 
 def open_store(config: Config) -> Store:
+    from human_mcp.store.store import Store
+
     return Store(private_data_dir(config.data_dir), config.human)
 
 
@@ -73,7 +87,7 @@ def ensure_inbox(config: Config, start: Callable[[list[str], Path], object] = ru
 
 def healthy(config: Config) -> bool:
     try:
-        with urllib.request.urlopen(f"{config.base_url}/health", timeout=HEALTH_TIMEOUT_SECONDS):
+        with urllib.request.urlopen(f"{config.client_url}/health", timeout=HEALTH_TIMEOUT_SECONDS):
             return True
     except OSError:
         return False
@@ -104,10 +118,12 @@ def fetch_json(url: str, token: str | None = None) -> Any:
 
 def agent_task_url(config: Config, task_id: str) -> str:
     path = AGENT_TASK_PATH.format(task_id=task_id)
-    return f"{config.base_url}{path}?wait={MAX_AGENT_WAIT_SECONDS}"
+    return f"{config.client_url}{path}?wait={MAX_AGENT_WAIT_SECONDS}"
 
 
 def add_on_details() -> dict[str, object]:
+    from human_mcp.tools import instructions
+
     return {
         "instructions": instructions(wakes=True),
         "stamped_tools": list(STAMPED_TOOLS),
@@ -151,6 +167,9 @@ def watch_task(
 def inbox_app(
     store: Store, config: Config, reload: Callable[[], Config], mcp: Starlette | None = None
 ) -> Starlette:
+    from human_mcp.inbox.app import create_app
+    from human_mcp.inbox.github import PrWatcher
+
     return create_app(
         store,
         config.inbox_hosts,
@@ -167,6 +186,10 @@ def inbox_app(
 def remote_app(
     store: Store, config: Config, reload: Callable[[], Config] = load_config
 ) -> Starlette:
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    from human_mcp.tools import HumanTools, create_server
+
     tools = HumanTools(store, config)
     server = create_server(tools, wakes=config.wakes)
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
@@ -181,6 +204,8 @@ def inbox_server(
     reload: Callable[[], Config] = load_config,
     app_factory: AppFactory = inbox_app,
 ) -> uvicorn.Server:
+    import uvicorn
+
     app = app_factory(open_store(config), config, reload)
     return uvicorn.Server(
         uvicorn.Config(
@@ -207,9 +232,38 @@ def token(config: Config) -> None:
 
 
 def stdio(config: Config) -> None:
+    from human_mcp.proxy import run_proxy
+    from human_mcp.tools import HumanTools, create_server
+
+    if config.server_url:
+        return run_proxy(config)
     ensure_inbox(config)
     tools = HumanTools(open_store(config), config, inbox=lambda: ensure_inbox(config))
     create_server(tools, wakes=config.wakes).run("stdio")
+
+
+def connect(url: str, token: str | None, path: Path | None = None) -> None:
+    try:
+        config = Config.model_validate(
+            {"server_url": url, "token": token or getpass.getpass("Token: ")}
+        )
+        if config.token_value is None:
+            raise SystemExit("No token given.")
+        if not healthy(config):
+            raise SystemExit(f"No human-mcp server answers at {config.client_url}/health.")
+        probe = AGENT_TASK_PATH.format(task_id=CONNECT_PROBE_TASK)
+        try:
+            fetch_json(f"{config.client_url}{probe}", config.token_value)
+        except HTTPError as error:
+            if error.code != HTTPStatus.NOT_FOUND:
+                raise SystemExit(f"{config.client_url} refused the token: {error}") from None
+        except (OSError, ValueError) as error:
+            raise SystemExit(f"Could not check the token at {config.client_url}: {error}") from None
+        save_settings({"server_url": config.client_url, "token": str(config.token_value)}, path)
+    except ConfigError as error:
+        raise SystemExit(str(error)) from None
+    except ValidationError as error:
+        raise SystemExit(first_problem(error)) from None
 
 
 def watch(config: Config) -> None:
@@ -268,10 +322,11 @@ COMMANDS: dict[str, tuple[Callable[..., None], str]] = {
         "serve the inbox and /mcp over HTTP for other hosts",
     ),
     "token": (token, "print the token in use"),
-    "stdio": (stdio, "serve the tools over stdio, starting the inbox if needed"),
+    "stdio": (stdio, "serve the tools over stdio, from the server_url or a local inbox"),
     "watch": (watch, "wake the agent when the task in a hook payload needs it"),
     "describe": (describe, "print the steering text and stamped tools as JSON"),
-    "health": (health, "exit 0 if the inbox on this host answers /health, else 1"),
+    "health": (health, "exit 0 if the inbox answers /health, else 1"),
+    "connect": (connect, "save a remote server's address and token in config.toml"),
     "stamp": (stamp, "add the session to a tool call in a PreToolUse hook payload"),
 }
 
@@ -285,8 +340,14 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     for name, (_, summary) in COMMANDS.items():
         commands.add_parser(name, help=summary)
-    name = parser.parse_args().command
+    connecting = commands.choices["connect"]
+    connecting.add_argument("url", help="address of the server, such as https://inbox.example.com")
+    connecting.add_argument("--token", help="the server's token, asked for when left out")
+    args = parser.parse_args()
+    name = args.command
     command, _ = COMMANDS[name]
+    if name == "connect":
+        return command(args.url, args.token)
     if name in CONFIGLESS_COMMANDS:
         return command()
     try:

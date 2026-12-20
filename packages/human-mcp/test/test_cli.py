@@ -5,6 +5,7 @@ import json
 import re
 import socket
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -37,8 +38,8 @@ from human_mcp.cli import (
     watch_task,
 )
 from human_mcp.config import HOST, Config, load_config
-from human_mcp.models import TaskRequest
-from human_mcp.tools import STAMPED_TOOLS, HumanTools, create_server, instructions
+from human_mcp.models import STAMPED_TOOLS, TaskRequest
+from human_mcp.tools import HumanTools, create_server, instructions
 
 
 def unused_port() -> int:
@@ -343,6 +344,16 @@ def test_health_passes_when_the_inbox_answers_on_loopback(host: str) -> None:
         assert healthy(Config(host=host, port=port, token=SecretStr("t")))
 
 
+def test_watch_and_health_reach_the_server_url_instead_of_the_local_inbox() -> None:
+    with agent_endpoint("s3cret") as port:
+        config = Config.model_validate(
+            {"server_url": f"http://{HOST}:{port}", "port": unused_port(), "token": "s3cret"}
+        )
+        assert watch_task(HOOK, config, ended=lambda: False) == "abc done"
+    with health_endpoint(200) as port:
+        assert healthy(Config.model_validate({"server_url": f"http://{HOST}:{port}"}))
+
+
 def test_health_fails_when_nothing_is_listening() -> None:
     assert not healthy(Config(port=unused_port()))
 
@@ -408,6 +419,17 @@ def test_a_config_file_that_is_not_toml_ends_the_command_in_one_line(
     message = str(exit_info.value)
     assert message.startswith(f"{config_file}: ")
     assert "\n" not in message
+
+
+def test_hook_commands_load_none_of_the_server_code() -> None:
+    probe = (
+        "import sys, human_mcp.cli;"
+        " print(*{'mcp', 'uvicorn', 'starlette', 'sqlalchemy'} & set(sys.modules))"
+    )
+    loaded = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    )
+    assert loaded.stdout.strip() == ""
 
 
 def test_stamp_names_the_field_a_hook_payload_lacks(monkeypatch: pytest.MonkeyPatch) -> None:

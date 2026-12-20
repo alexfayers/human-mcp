@@ -4,21 +4,32 @@ An MCP server that lets agents ask you to do things they can't, like run a query
 
 ## Quick start
 
-1. Start the server:
+1. Install `human-mcp` with [uv](https://docs.astral.sh/uv/):
+
+   ```sh
+   uv tool install "git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp"
+   ```
+
+2. Start the server with Docker:
 
    ```sh
    docker run -d --name human-mcp -p 127.0.0.1:8765:8765 -v human-mcp-data:/data ghcr.io/alexfayers/human-mcp:latest
    ```
 
-2. Get the token: `docker logs human-mcp` or `docker exec human-mcp human-mcp token`.
-3. Open `http://127.0.0.1:8765`, leave the username blank, and paste the token as the password.
-4. Add the server to your agent:
+   Without Docker, run `human-mcp remote`.
+
+3. Get the token: `docker exec human-mcp human-mcp token`, or `human-mcp token` without Docker.
+4. Open `http://127.0.0.1:8765`, leave the username blank, and paste the token as the password.
+5. Install the plugin for [Claude Code](#claude-code) or the extension for [pi](#pi).
+6. Connect your agent to the server:
 
    ```sh
-   claude mcp add --transport http human http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
+   human-mcp connect http://127.0.0.1:8765
    ```
 
-To run without Docker, see [Install](#install).
+   `connect` asks for the token, checks the server and the token, then saves them in `config.toml`.
+
+To use the inbox on this host only, do steps 1 and 5 and skip the rest. See [Install](#install).
 
 ## Install
 
@@ -30,7 +41,7 @@ uv tool install "git+https://github.com/alexfayers/human-mcp#subdirectory=packag
 
 uv's tool bin directory (`~/.local/bin` by default) must be on PATH. `uv tool update-shell` adds it.
 
-The server runs with `human-mcp stdio` and starts the inbox if it isn't running.
+The server runs with `human-mcp stdio` and starts the inbox if it isn't running. With `server_url` set, `human-mcp stdio` forwards to that server instead.
 
 To run it without installing:
 
@@ -75,7 +86,7 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 
 ## Config
 
-`~/.config/human-mcp/config.toml`. Every key is optional. An environment variable named `HUMAN_MCP_` plus the key in capitals, such as `HUMAN_MCP_PORT`, overrides the file. In an environment variable, write `notify_command` as one string. It is split like a shell command line.
+`~/.config/human-mcp/config.toml`, or under `XDG_CONFIG_HOME`. Every key is optional. An environment variable named `HUMAN_MCP_` plus the key in capitals, such as `HUMAN_MCP_PORT`, overrides the file. In an environment variable, write `notify_command` as one string. It is split like a shell command line.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -83,7 +94,8 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 | `host` | `127.0.0.1` | Address the inbox listens on. A non-loopback value needs a token. |
 | `port` | `8765` | Inbox port. |
 | `token` | none | Secret that agents and the inbox page must present. See [Remote use](#remote-use). Required when `host` isn't local and you run `serve`. |
-| `data_dir` | `~/.local/share/human-mcp` | Database, attached files and the inbox log. |
+| `data_dir` | `~/.local/share/human-mcp`, or under `XDG_DATA_HOME` | Database, attached files and the inbox log. |
+| `server_url` | none | Address of a remote server, for example `https://inbox.example.com`. `stdio`, `watch` and `health` use it instead of the local inbox. Send the `token` with it. |
 | `notify_command` | none | Command to run for each batch of new tasks, as a list. `{title}` and `{url}` are filled in, for example `["notify-send", "{title}", "{url}"]`. |
 | `notify_batch_seconds` | `60` | New tasks within this many seconds share one notification. |
 | `public_url` | none | Inbox address to use in links, for example `https://inbox.example.com`. The inbox still listens on `host`. Without a `token`, that is `127.0.0.1` with no auth, so put your own auth in front of it, covering the agent API too. |
@@ -102,7 +114,7 @@ The `token` protects every path except `/health`:
 - Agents send it as `Authorization: Bearer <token>` on `/mcp` and `/api/`.
 - The inbox page asks the browser for a sign-in. Leave the username empty and enter the `token` as the password.
 
-Connect Claude Code with:
+Run `human-mcp connect <url>` on the agent's host. It asks for the token and saves the address and token for the plugin, the pi extension and any agent that runs `human-mcp stdio`. Or connect Claude Code to the server directly:
 
 ```sh
 claude mcp add --transport http human https://inbox.example.com/mcp --header "Authorization: Bearer <token>"
@@ -110,7 +122,7 @@ claude mcp add --transport http human https://inbox.example.com/mcp --header "Au
 
 Other agents need an HTTP MCP server with the same URL and header.
 
-Both use plain HTTP, so put a TLS proxy in front on any network you don't trust. Set `public_url` to the address you open in the browser, so links and notifications point to it. The server shows one human's inbox, so each person runs their own. Add-ons that wake the agent, like `human-mcp watch`, reach the inbox on `127.0.0.1` and don't work against a remote server.
+Both use plain HTTP, so put a TLS proxy in front on any network you don't trust. Set `public_url` to the address you open in the browser, so links and notifications point to it. The server shows one human's inbox, so each person runs their own. On the agent's host, `human-mcp connect <url>` sets this up. Add-ons that wake the agent, like `human-mcp watch`, then reach the remote server.
 
 ### Docker
 

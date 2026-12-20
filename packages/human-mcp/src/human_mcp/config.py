@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Annotated, Self
 from urllib.parse import urlsplit
 
+import tomli_w
 from pydantic import (
     AfterValidator,
     BaseModel,
@@ -19,7 +20,7 @@ from pydantic import (
     model_validator,
 )
 
-CONFIG_PATH = Path.home() / ".config" / "human-mcp" / "config.toml"
+APP_NAME = "human-mcp"
 HOST = "127.0.0.1"
 LOCAL_HOSTS = [HOST, "localhost"]
 ENV_PREFIX = "HUMAN_MCP_"
@@ -28,10 +29,24 @@ LOOPBACK_V6 = "::1"
 LOOPBACK_HOSTS = [*LOCAL_HOSTS, LOOPBACK_V6]
 LIST_KEYS = ["notify_command"]
 TOKEN_FILE = "token"
+AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
+MAX_AGENT_WAIT_SECONDS = 60
 
 
 class ConfigError(Exception):
     pass
+
+
+def xdg_dir(variable: str, fallback: str) -> Path:
+    return Path(os.environ.get(variable) or Path.home() / fallback) / APP_NAME
+
+
+def config_path() -> Path:
+    return xdg_dir("XDG_CONFIG_HOME", ".config") / "config.toml"
+
+
+def data_path() -> Path:
+    return xdg_dir("XDG_DATA_HOME", ".local/share")
 
 
 class Config(BaseModel):
@@ -41,10 +56,9 @@ class Config(BaseModel):
     host: str = HOST
     port: int = 8765
     token: SecretStr | None = None
-    data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = (
-        Path.home() / ".local" / "share" / "human-mcp"
-    )
+    data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = Field(default_factory=data_path)
     public_url: HttpUrl | None = None
+    server_url: HttpUrl | None = None
     notify_command: list[str] | None = None
     notify_batch_seconds: float = 60
     default_ttl_hours: float = 24
@@ -81,6 +95,10 @@ class Config(BaseModel):
         return f"http://{host}:{self.port}"
 
     @property
+    def client_url(self) -> str:
+        return str(self.server_url).rstrip("/") if self.server_url else self.base_url
+
+    @property
     def inbox_url(self) -> str:
         return f"{str(self.public_url or self.base_url).rstrip('/')}/"
 
@@ -101,8 +119,9 @@ class Config(BaseModel):
 
 
 def load_config(
-    path: Path = CONFIG_PATH, read_saved_token: bool = False, create_token: bool = False
+    path: Path | None = None, read_saved_token: bool = False, create_token: bool = False
 ) -> Config:
+    path = path or config_path()
     try:
         settings = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except tomllib.TOMLDecodeError as error:
@@ -111,10 +130,27 @@ def load_config(
         if value := os.environ.get(f"{ENV_PREFIX}{key.upper()}"):
             settings[key] = shlex.split(value) if key in LIST_KEYS else value
     if (read_saved_token or create_token) and not settings.get("token"):
-        data_dir = Path(settings.get("data_dir", Config.model_fields["data_dir"].default))
+        data_dir = Path(settings.get("data_dir", data_path()))
         if token := saved_token(data_dir.expanduser(), create_token):
             settings["token"] = token
     return Config.model_validate(settings)
+
+
+def save_settings(settings: dict[str, str], path: Path | None = None) -> None:
+    path = path or config_path()
+    try:
+        current = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path}: {error}") from error
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, partial = tempfile.mkstemp(dir=path.parent, prefix=".config-")
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            tomli_w.dump(current | settings, file)
+        os.replace(partial, path)
+    except BaseException:
+        Path(partial).unlink(missing_ok=True)
+        raise
 
 
 def saved_token(data_dir: Path, create: bool) -> str | None:

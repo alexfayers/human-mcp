@@ -18,7 +18,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from human_mcp.config import LOCAL_HOSTS
+from human_mcp.config import AGENT_TASK_PATH, LOCAL_HOSTS, MAX_AGENT_WAIT_SECONDS
 from human_mcp.inbox.auth import TokenAuth
 from human_mcp.inbox.github import PrWatcher
 from human_mcp.inbox.headers import SecurityHeaders
@@ -39,8 +39,6 @@ from human_mcp.report import wake
 from human_mcp.store.files import Upload
 from human_mcp.store.store import Store
 
-AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
-MAX_AGENT_WAIT_SECONDS = 60
 UPDATE_SECONDS = 1
 PING_SECONDS = 15
 CAPABILITY_NAME = TypeAdapter(CapabilityName)

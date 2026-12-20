@@ -296,9 +296,6 @@ def describe(tool: Callable[..., object]) -> str:
     return DESCRIPTION_PREFIXES.get(tool.__name__, "") + doc
 
 
-STAMPED_TOOLS = ("list_human_capabilities", "request_human")
-
-
 def watching(pr: str | None, done_when: PrDoneWhen) -> dict[str, Any]:
     return {"pr": pr, "pr_done_when": done_when if pr else None}
 
