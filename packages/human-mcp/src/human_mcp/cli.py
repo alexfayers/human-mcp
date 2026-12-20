@@ -7,6 +7,7 @@ import sys
 import time
 import urllib.request
 from collections.abc import Callable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -191,7 +192,13 @@ def serve(config: Config) -> None:
 
 
 def serve_remote(config: Config) -> None:
-    inbox_server(config, app_factory=remote_app).run()
+    inbox_server(config, partial(load_config, read_saved_token=True), app_factory=remote_app).run()
+
+
+def token(config: Config) -> None:
+    if config.token_value is None:
+        raise SystemExit("No token is saved or configured.")
+    print(config.token_value)
 
 
 def stdio(config: Config) -> None:
@@ -236,8 +243,9 @@ COMMANDS = {
     "serve": (serve, "run the inbox daemon"),
     "remote": (
         serve_remote,
-        "serve the inbox and /mcp over HTTP for other hosts (needs HUMAN_MCP_TOKEN)",
+        "serve the inbox and /mcp over HTTP for other hosts",
     ),
+    "token": (token, "print the token in use"),
     "stdio": (stdio, "serve the tools over stdio, starting the inbox if needed"),
     "watch": (watch, "wake the agent when the task in a hook payload needs it"),
     "describe": (describe, "print the steering text and stamped tools as JSON"),
@@ -246,14 +254,20 @@ COMMANDS = {
 }
 
 
+SAVED_TOKEN_COMMANDS = ["token", "health"]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="human-mcp")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, (_, summary) in COMMANDS.items():
         commands.add_parser(name, help=summary)
-    command, _ = COMMANDS[parser.parse_args().command]
+    name = parser.parse_args().command
+    command, _ = COMMANDS[name]
     try:
-        config = load_config()
+        config = load_config(
+            read_saved_token=name in SAVED_TOKEN_COMMANDS, create_token=name == "remote"
+        )
     except ValidationError as error:
         first = error.errors()[0]
         message = first["msg"].removeprefix("Value error, ")

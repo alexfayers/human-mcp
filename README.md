@@ -2,6 +2,24 @@
 
 An MCP server that lets agents ask you to do things they can't, like run a query, check a UI or review a PR. You answer in a local web inbox.
 
+## Quick start
+
+1. Start the server:
+
+   ```sh
+   docker run -d --name human-mcp -p 127.0.0.1:8765:8765 -v human-mcp-data:/data ghcr.io/alexfayers/human-mcp:latest
+   ```
+
+2. Get the token: `docker logs human-mcp` or `docker exec human-mcp human-mcp token`.
+3. Open `http://127.0.0.1:8765`, leave the username blank, and paste the token as the password.
+4. Add the server to your agent:
+
+   ```sh
+   claude mcp add --transport http human http://127.0.0.1:8765/mcp --header "Authorization: Bearer <token>"
+   ```
+
+To run without Docker, see [Install](#install).
+
 ## Install
 
 Install the server from GitHub:
@@ -45,25 +63,7 @@ export HUMAN_MCP_COMMAND="uvx --from git+https://github.com/alexfayers/human-mcp
 
 ### Other agents
 
-Add an MCP server named `human` that runs `human-mcp stdio`. If the client doesn't pass server instructions to the model, add this rule:
-
-```md
-Use request_human only for something you can't do yourself: a command or query you lack access to, a UI check, a login refresh, or an action the human keeps for themselves, like reviewing a PR or marking it ready. Never use it for approvals, permission or choices you can make yourself.
-```
-
-## Tools
-
-| Tool | Does |
-| --- | --- |
-| `list_human_capabilities` | Lists what you can and can't do, your notes and required items for each, and open tasks. It also takes over orphaned tasks in the same `cwd`. |
-| `request_human` | Files a task. With a `pr` URL, the task closes by itself once you review the PR or mark it ready. |
-| `get_human_task` | Reads a task. |
-| `wait_for_human` | Waits for you to answer. |
-| `reply_to_human` | Answers your question on a task. |
-| `revise_human_task` | Changes a task you sent back. |
-| `cancel_human_task` | Withdraws a task. |
-
-A task can ask for typed answers with `fields`, hold several similar tasks with `items`, and wait for an earlier task with `after`.
+Add an MCP server named `human` that runs `human-mcp stdio`. If the client doesn't pass server instructions to the model, add the rule in [AGENTS.md](AGENTS.md).
 
 ## Inbox
 
@@ -84,7 +84,7 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 | `human` | your login name | Your name. |
 | `host` | `127.0.0.1` | Address the inbox listens on. A non-loopback value needs a token. |
 | `port` | `8765` | Inbox port. |
-| `token` | none | Secret that agents and the inbox page must present. Required when `host` isn't local. |
+| `token` | none | Secret that agents and the inbox page must present. See [Remote use](#remote-use). Required when `host` isn't local and you run `serve`. |
 | `data_dir` | `~/.local/share/human-mcp` | Database, attached files and the inbox log. |
 | `notify_command` | none | Command to run for each batch of new tasks, as a list. `{title}` and `{url}` are filled in, for example `["notify-send", "{title}", "{url}"]`. |
 | `notify_batch_seconds` | `60` | New tasks within this many seconds share one notification. |
@@ -95,7 +95,7 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 
 ## Remote use
 
-`human-mcp remote` serves the inbox and the MCP tools in one process, so agents on other hosts can reach them. The tools are at `/mcp` over streamable HTTP. Set `host` to a non-local address, such as `0.0.0.0`, and set a `token`. Without a `token`, the server refuses to start on a non-local `host`.
+`human-mcp remote` serves the inbox and the MCP tools in one process, so agents on other hosts can reach them. The tools are at `/mcp` over streamable HTTP. Set `host` to a non-local address, such as `0.0.0.0`. `remote` saves a generated `token` in `data_dir/token` and logs it once. Show it with `human-mcp token`. A `token` in the environment or `config.toml` takes precedence.
 
 The `token` protects every path except `/health`:
 
@@ -114,45 +114,11 @@ Both use plain HTTP, so put a TLS proxy in front on any network you don't trust.
 
 ### Docker
 
-The image runs `human-mcp remote` on port `8765` for `linux/amd64` and `linux/arm64`. It keeps its data in the `/data` volume and refuses to start without `HUMAN_MCP_TOKEN`. A release tag `vX.Y.Z` publishes `X.Y.Z`, `X.Y` and `latest`, and `main` publishes `nightly`.
+The image runs `human-mcp remote` on port `8765` for `linux/amd64` and `linux/arm64`. It keeps its data, and the saved token, in the `/data` volume. A release tag `vX.Y.Z` publishes `X.Y.Z`, `X.Y` and `latest`, and `main` publishes `nightly`.
 
-1. Make a token: `export HUMAN_MCP_TOKEN=$(openssl rand -hex 32)`
-2. Start the server:
-
-   ```sh
-   docker run -d -p 127.0.0.1:8765:8765 -e HUMAN_MCP_TOKEN -v human-mcp-data:/data ghcr.io/alexfayers/human-mcp:latest
-   ```
-
-   Put a TLS proxy in front before you expose it beyond this host.
-
-3. Open `http://<host>:8765`, leave the username blank, and paste the token as the password.
-4. Add the server to your agent:
-
-   ```sh
-   claude mcp add --transport http human http://<host>:8765/mcp --header "Authorization: Bearer $HUMAN_MCP_TOKEN"
-   ```
-
+- To pick your own token, pass `-e HUMAN_MCP_TOKEN=<token>` to `docker run`.
 - Set `HUMAN_MCP_PUBLIC_URL` to the address you open in the browser.
-- With Compose, set `HUMAN_MCP_TOKEN`, then run `docker compose up -d`. Compose binds `127.0.0.1` only.
+- Put a TLS proxy in front before you expose it beyond this host.
+- With Compose, run `docker compose up -d`. Compose binds `127.0.0.1` only. `HUMAN_MCP_TOKEN` is optional.
 - To build the image yourself, run `docker build -t human-mcp .`.
 - See [Remote use](#remote-use) for TLS, `public_url` and `watch`.
-
-## Writing an add-on
-
-- If the add-on wakes the agent, start the server with `HUMAN_MCP_WAKES=1`. Agents then end their turn after filing a task, instead of calling `wait_for_human`.
-- Pass the agent's `session` to `list_human_capabilities` and `request_human`, and its name as `session_label` to `request_human`. The inbox shows it, and `pending` lists only that session's tasks. Without a session, `pending` matches on `cwd`. The Claude plugin does this with a `PreToolUse` hook that runs `human-mcp stamp`, which stamps only the tools that take a session.
-- `human-mcp describe` prints JSON with `instructions`, the steering text for an add-on that wakes the agent, `stamped_tools`, the tools that take the session, and `wake_exit_code`, the exit code of `watch` that means wake the agent.
-- `GET /api/agent/tasks/{id}?wait=N` waits up to `N` seconds, at most 60, until the task or group needs the agent: any status but `pending` or `waiting`. It returns what `get_human_task` does, plus `wake`, the message to wake the agent with. `wake` is null when the agent already knows, such as after it cancels the task. A task returned this way counts as read.
-- `human-mcp watch` reads JSON with a tool result as `tool_response` on stdin, such as a Claude Code hook payload. If the result holds a task still with the human, it waits for the task and exits with code 2 and the `wake` message on stderr.
-
-## Development
-
-```sh
-cd packages/human-mcp
-uv run ruff check
-uv run ruff format --check
-uv run mypy src test
-uv run pytest
-cd ../pi-extension
-node --test
-```

@@ -112,3 +112,11 @@ async def agent(tools: HumanTools) -> AsyncIterator[Agent]:
 @pytest.fixture
 def client(store: Store) -> TestClient:
     return TestClient(create_app(store), base_url="http://127.0.0.1")
+
+
+@pytest.fixture
+def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("HUMAN_MCP_HOST", "0.0.0.0")
+    monkeypatch.setenv("HUMAN_MCP_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("HUMAN_MCP_TOKEN", raising=False)
+    return tmp_path

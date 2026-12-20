@@ -1,0 +1,45 @@
+# AGENTS.md
+
+Notes for agents that use or change human-mcp.
+
+## Rule for other agents
+
+If the client doesn't pass server instructions to the model, add this rule:
+
+```md
+Use request_human only for something you can't do yourself: a command or query you lack access to, a UI check, a login refresh, or an action the human keeps for themselves, like reviewing a PR or marking it ready. Never use it for approvals, permission or choices you can make yourself.
+```
+
+## Tools
+
+| Tool | Does |
+| --- | --- |
+| `list_human_capabilities` | Lists what you can and can't do, your notes and required items for each, and open tasks. It also takes over orphaned tasks in the same `cwd`. |
+| `request_human` | Files a task. With a `pr` URL, the task closes by itself once you review the PR or mark it ready. |
+| `get_human_task` | Reads a task. |
+| `wait_for_human` | Waits for you to answer. |
+| `reply_to_human` | Answers your question on a task. |
+| `revise_human_task` | Changes a task you sent back. |
+| `cancel_human_task` | Withdraws a task. |
+
+A task can ask for typed answers with `fields`, hold several similar tasks with `items`, and wait for an earlier task with `after`.
+
+## Writing an add-on
+
+- If the add-on wakes the agent, start the server with `HUMAN_MCP_WAKES=1`. Agents then end their turn after filing a task, instead of calling `wait_for_human`.
+- Pass the agent's `session` to `list_human_capabilities` and `request_human`, and its name as `session_label` to `request_human`. The inbox shows it, and `pending` lists only that session's tasks. Without a session, `pending` matches on `cwd`. The Claude plugin does this with a `PreToolUse` hook that runs `human-mcp stamp`, which stamps only the tools that take a session.
+- `human-mcp describe` prints JSON with `instructions`, the steering text for an add-on that wakes the agent, `stamped_tools`, the tools that take the session, and `wake_exit_code`, the exit code of `watch` that means wake the agent.
+- `GET /api/agent/tasks/{id}?wait=N` waits up to `N` seconds, at most 60, until the task or group needs the agent: any status but `pending` or `waiting`. It returns what `get_human_task` does, plus `wake`, the message to wake the agent with. `wake` is null when the agent already knows, such as after it cancels the task. A task returned this way counts as read.
+- `human-mcp watch` reads JSON with a tool result as `tool_response` on stdin, such as a Claude Code hook payload. If the result holds a task still with the human, it waits for the task and exits with code 2 and the `wake` message on stderr.
+
+## Development
+
+```sh
+cd packages/human-mcp
+uv run ruff check
+uv run ruff format --check
+uv run mypy src test
+uv run pytest
+cd ../pi-extension
+node --test
+```

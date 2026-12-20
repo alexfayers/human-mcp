@@ -7,13 +7,16 @@ import stat
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pydantic import SecretStr
 
 from human_mcp.cli import (
+    COMMANDS,
     WAKE_EXIT_CODE,
     add_on_details,
     agent_task_url,
@@ -22,11 +25,13 @@ from human_mcp.cli import (
     health,
     healthy,
     inbox_server,
+    main,
     open_store,
+    serve_remote,
     stamped,
     watch_task,
 )
-from human_mcp.config import HOST, Config
+from human_mcp.config import HOST, Config, load_config
 from human_mcp.models import TaskRequest
 from human_mcp.tools import STAMPED_TOOLS, HumanTools, create_server, instructions
 
@@ -341,3 +346,57 @@ def test_health_exits_with_the_result(status: int, code: int) -> None:
         health(Config(port=port))
 
     assert exit_info.value.code == code
+
+
+def test_token_command_prints_the_token_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HUMAN_MCP_DATA_DIR", str(tmp_path))
+    (tmp_path / "token").write_text("saved")
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "token"])
+    main()
+    assert capsys.readouterr().out == "saved\n"
+
+
+def test_only_remote_makes_a_token_when_none_is_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HUMAN_MCP_HOST", "0.0.0.0")
+    monkeypatch.setenv("HUMAN_MCP_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("HUMAN_MCP_TOKEN", raising=False)
+    started: list[Config] = []
+    monkeypatch.setitem(COMMANDS, "remote", (started.append, ""))
+
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "serve"])
+    with pytest.raises(SystemExit, match="HUMAN_MCP_TOKEN"):
+        main()
+
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "remote"])
+    main()
+    assert started[0].token_value == (tmp_path / "token").read_text()
+
+
+def test_health_reads_the_saved_token(container: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (container / "data").mkdir()
+    (container / "data" / "token").write_text("saved")
+    checked: list[Config] = []
+    monkeypatch.setitem(COMMANDS, "health", (checked.append, ""))
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "health"])
+    main()
+    assert checked[0].token_value == "saved"
+
+
+def test_serve_remote_reloads_with_the_saved_token(
+    container: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (container / "data").mkdir()
+    (container / "data" / "token").write_text("saved")
+    reloads: list[Callable[[], Config]] = []
+
+    def capture(config: Config, reload: Callable[[], Config] = load_config, **_: object) -> Any:
+        reloads.append(reload)
+        return SimpleNamespace(run=lambda: None)
+
+    monkeypatch.setattr("human_mcp.cli.inbox_server", capture)
+    serve_remote(Config(host="0.0.0.0", token=SecretStr("saved")))
+    assert reloads[0]().token_value == "saved"

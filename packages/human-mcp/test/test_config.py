@@ -1,3 +1,5 @@
+import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -60,3 +62,106 @@ def test_config_listens_on_loopback_without_a_token(host: str) -> None:
 
 def test_token_value_is_the_plain_token() -> None:
     assert Config(token=SecretStr(TOKEN)).token_value == TOKEN
+
+
+def test_remote_makes_a_private_token_once_and_reuses_it(
+    container: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = load_config(container / "missing.toml", create_token=True)
+
+    token = config.token_value
+    assert token and len(token) == 64
+    saved = container / "data" / "token"
+    assert saved.read_text() == token
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+    assert token in capsys.readouterr().err
+
+    assert load_config(container / "missing.toml", create_token=True).token_value == token
+    assert token not in capsys.readouterr().err
+
+
+def saved_file(container: Path, text: str = "saved", mode: int = 0o600) -> Path:
+    saved = container / "data" / "token"
+    saved.parent.mkdir(exist_ok=True)
+    saved.write_text(text)
+    saved.chmod(mode)
+    return saved
+
+
+def test_local_commands_ignore_the_saved_token(
+    container: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HUMAN_MCP_HOST")
+    saved_file(container)
+    settings = container / "config.toml"
+    settings.write_text('host = "127.0.0.1"\n')
+    assert load_config(settings).token_value is None
+
+
+@pytest.mark.parametrize("source", ["env", "file"])
+def test_configured_token_wins_over_the_saved_file(
+    container: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    saved_file(container)
+    settings = container / "config.toml"
+    if source == "env":
+        monkeypatch.setenv("HUMAN_MCP_TOKEN", TOKEN)
+    else:
+        settings.write_text(f'token = "{TOKEN}"\n')
+    assert load_config(settings, create_token=True).token_value == TOKEN
+
+
+@pytest.mark.parametrize("empty", ["env", "file"])
+def test_an_empty_token_counts_as_none(
+    container: Path, monkeypatch: pytest.MonkeyPatch, empty: str
+) -> None:
+    saved_file(container)
+    settings = container / "config.toml"
+    if empty == "env":
+        monkeypatch.setenv("HUMAN_MCP_TOKEN", "")
+    else:
+        settings.write_text('token = ""\n')
+    assert load_config(settings, read_saved_token=True).token_value == "saved"
+
+
+def test_remote_replaces_an_empty_token_file(container: Path) -> None:
+    saved = saved_file(container, text="")
+    token = load_config(container / "missing.toml", create_token=True).token_value
+    assert token and len(token) == 64
+    assert saved.read_text() == token
+
+
+def test_reading_the_saved_token_makes_the_file_private(container: Path) -> None:
+    saved = saved_file(container, mode=0o644)
+    load_config(container / "missing.toml", read_saved_token=True)
+    assert stat.S_IMODE(saved.stat().st_mode) == 0o600
+
+
+def test_remote_uses_the_token_a_racing_process_saved(
+    container: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_link = os.link
+
+    def lose_the_race(source: Path, target: Path) -> None:
+        saved_file(container, text="winner")
+        real_link(source, target)
+
+    monkeypatch.setattr(os, "link", lose_the_race)
+    assert load_config(container / "missing.toml", create_token=True).token_value == "winner"
+
+
+def test_remote_uses_the_token_a_racing_process_saved_after_the_empty_file_goes(
+    container: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved_file(container, text="")
+    real_link = os.link
+    calls = []
+
+    def lose_the_second_race(source: Path, target: Path) -> None:
+        calls.append(source)
+        if len(calls) == 2:
+            saved_file(container, text="winner")
+        real_link(source, target)
+
+    monkeypatch.setattr(os, "link", lose_the_second_race)
+    assert load_config(container / "missing.toml", create_token=True).token_value == "winner"

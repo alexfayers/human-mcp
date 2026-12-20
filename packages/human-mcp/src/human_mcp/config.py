@@ -1,6 +1,9 @@
 import getpass
 import os
+import secrets
 import shlex
+import sys
+import tempfile
 import tomllib
 from pathlib import Path
 from typing import Annotated, Self
@@ -24,6 +27,7 @@ ANY_ADDRESS = ["0.0.0.0", ""]
 LOOPBACK_V6 = "::1"
 LOOPBACK_HOSTS = [*LOCAL_HOSTS, LOOPBACK_V6]
 LIST_KEYS = ["notify_command"]
+TOKEN_FILE = "token"
 
 
 class Config(BaseModel):
@@ -90,12 +94,55 @@ class Config(BaseModel):
         return f"{self.inbox_url}#{task_id}"
 
 
-def load_config(path: Path = CONFIG_PATH) -> Config:
+def load_config(
+    path: Path = CONFIG_PATH, read_saved_token: bool = False, create_token: bool = False
+) -> Config:
     settings = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     for key in Config.model_fields:
         if value := os.environ.get(f"{ENV_PREFIX}{key.upper()}"):
             settings[key] = shlex.split(value) if key in LIST_KEYS else value
+    if (read_saved_token or create_token) and not settings.get("token"):
+        data_dir = Path(settings.get("data_dir", Config.model_fields["data_dir"].default))
+        if token := saved_token(data_dir.expanduser(), create_token):
+            settings["token"] = token
     return Config.model_validate(settings)
+
+
+def saved_token(data_dir: Path, create: bool) -> str | None:
+    saved = data_dir / TOKEN_FILE
+    if saved.exists():
+        saved.chmod(0o600)
+        if token := saved.read_text(encoding="utf-8").strip():
+            return token
+    if not create:
+        return None
+    private_data_dir(data_dir)
+    return make_token(data_dir, saved)
+
+
+def make_token(data_dir: Path, saved: Path) -> str:
+    token = secrets.token_hex(32)
+    descriptor, partial = tempfile.mkstemp(dir=data_dir, prefix=".token-")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(token)
+        try:
+            os.link(partial, saved)
+        except FileExistsError:
+            if existing := saved.read_text(encoding="utf-8").strip():
+                return existing
+            saved.unlink()
+            try:
+                os.link(partial, saved)
+            except FileExistsError:
+                return saved.read_text(encoding="utf-8").strip()
+    finally:
+        os.unlink(partial)
+    print(
+        f"Saved token {token} in {saved}. Show it with: human-mcp token",
+        file=sys.stderr,
+    )
+    return token
 
 
 def private_data_dir(data_dir: Path) -> Path:
