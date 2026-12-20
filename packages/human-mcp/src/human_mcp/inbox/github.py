@@ -9,6 +9,7 @@ import anyio
 from human_mcp.store import Store, WatchedPr
 
 PR_POLL_SECONDS = 300
+PAGE_SIZE = 100
 
 Fetch = Callable[[str], Awaitable[Any]]
 Outcome = tuple[Literal["done", "cancelled"], str]
@@ -73,27 +74,37 @@ class PrWatcher:
 
     async def check(self) -> None:
         tasks = sorted(self._store.watched_prs(), key=lambda task: task.pr)
-        problem = None
-        try:
-            for pr, on_pr in groupby(tasks, key=lambda task: task.pr):
+        problems = []
+        for pr, on_pr in groupby(tasks, key=lambda task: task.pr):
+            try:
                 await self._check_pr(pr, list(on_pr))
-        except Exception as error:
-            self._login = None
-            problem = (
-                str(error) if isinstance(error, GitHubError) else f"Can't check GitHub: {error!r}"
-            )
-        self.problem = problem
+            except Exception as error:
+                self._login = None
+                problems.append(
+                    str(error)
+                    if isinstance(error, GitHubError)
+                    else f"Can't check GitHub: {error!r}"
+                )
+        self.problem = problems[0] if problems else None
 
     async def run(self) -> None:
         while True:
             await self.check()
             await self._sleep(PR_POLL_SECONDS)
 
+    async def _fetch_reviews(self, path: str) -> list[Any]:
+        reviews: list[Any] = []
+        page = 1
+        while len(reviews) == (page - 1) * PAGE_SIZE:
+            reviews += await self._fetch(f"{path}/reviews?per_page={PAGE_SIZE}&page={page}")
+            page += 1
+        return reviews
+
     async def _check_pr(self, pr: str, tasks: list[WatchedPr]) -> None:
         path = api_path(pr)
         pull = await self._fetch(path)
         reviewed = any(task.done_when == "reviewed" for task in tasks)
-        reviews = await self._fetch(f"{path}/reviews?per_page=100") if reviewed else []
+        reviews = await self._fetch_reviews(path) if reviewed else []
         if reviewed and self._login is None:
             self._login = str((await self._fetch("user"))["login"])
         for task in tasks:

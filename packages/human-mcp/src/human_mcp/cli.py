@@ -8,15 +8,17 @@ import time
 import urllib.request
 from collections.abc import Callable, Mapping
 from functools import partial
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
 
 import uvicorn
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from starlette.applications import Starlette
 
-from human_mcp.config import Config, load_config, private_data_dir
+from human_mcp.config import Config, ConfigError, load_config, private_data_dir
 from human_mcp.inbox.app import AGENT_TASK_PATH, MAX_AGENT_WAIT_SECONDS, Notify, create_app
 from human_mcp.inbox.github import PrWatcher
 from human_mcp.models import Alert
@@ -27,9 +29,9 @@ SERVE = [sys.executable, "-m", "human_mcp.cli", "serve"]
 INBOX_LOG = "inbox.log"
 HEALTH_TIMEOUT_SECONDS = 1
 SHUTDOWN_GRACE_SECONDS = 1
+FETCH_TIMEOUT_SECONDS = MAX_AGENT_WAIT_SECONDS * 2
 RETRY_SECONDS = 5
 WAKE_EXIT_CODE = 2
-WAKES_ENV = "HUMAN_MCP_WAKES"
 
 Fetch = Callable[[str], Mapping[str, object]]
 Ended = Callable[[], bool]
@@ -96,7 +98,7 @@ def fetch_json(url: str, token: str | None = None) -> Any:
     request = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {token}"} if token else {}
     )
-    with urllib.request.urlopen(request, timeout=MAX_AGENT_WAIT_SECONDS * 2) as response:
+    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
         return json.load(response)
 
 
@@ -136,7 +138,9 @@ def watch_task(
     while not ended():
         try:
             task = fetch(url)
-        except OSError:
+        except OSError as error:
+            if isinstance(error, HTTPError) and error.code < HTTPStatus.INTERNAL_SERVER_ERROR:
+                raise SystemExit(f"Can't watch {url}: {error}") from None
             pause()
             continue
         if task["needs_agent"]:
@@ -164,7 +168,7 @@ def remote_app(
     store: Store, config: Config, reload: Callable[[], Config] = load_config
 ) -> Starlette:
     tools = HumanTools(store, config)
-    server = create_server(tools, wakes=os.environ.get(WAKES_ENV) == "1")
+    server = create_server(tools, wakes=config.wakes)
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     mcp = server.streamable_http_app(
         host=config.host, transport_security=security if config.token else None
@@ -205,7 +209,7 @@ def token(config: Config) -> None:
 def stdio(config: Config) -> None:
     ensure_inbox(config)
     tools = HumanTools(open_store(config), config, inbox=lambda: ensure_inbox(config))
-    create_server(tools, wakes=os.environ.get(WAKES_ENV) == "1").run("stdio")
+    create_server(tools, wakes=config.wakes).run("stdio")
 
 
 def watch(config: Config) -> None:
@@ -215,7 +219,7 @@ def watch(config: Config) -> None:
         sys.exit(WAKE_EXIT_CODE)
 
 
-def describe(config: Config) -> None:
+def describe() -> None:
     print(json.dumps(add_on_details()))
 
 
@@ -223,24 +227,41 @@ def health(config: Config) -> None:
     sys.exit(0 if healthy(config) else 1)
 
 
-def stamped(hook: Mapping[str, Any]) -> dict[str, Any] | None:
-    if hook["tool_name"].rpartition("__")[2] not in STAMPED_TOOLS:
+class StampHook(BaseModel):
+    tool_name: str
+    tool_input: dict[str, Any]
+    session_id: str
+
+
+def stamped(hook: StampHook) -> dict[str, Any] | None:
+    if hook.tool_name.rpartition("__")[2] not in STAMPED_TOOLS:
         return None
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "allow",
-            "updatedInput": {**hook["tool_input"], "session": hook["session_id"]},
+            "updatedInput": {**hook.tool_input, "session": hook.session_id},
         }
     }
 
 
-def stamp(config: Config) -> None:
-    if output := stamped(json.load(sys.stdin)):
+def first_problem(error: ValidationError) -> str:
+    first = error.errors()[0]
+    message = first["msg"].removeprefix("Value error, ")
+    field = ".".join(map(str, first["loc"]))
+    return f"{field}: {message}" if field else message
+
+
+def stamp() -> None:
+    try:
+        hook = StampHook.model_validate_json(sys.stdin.read())
+    except ValidationError as error:
+        raise SystemExit(first_problem(error)) from None
+    if output := stamped(hook):
         print(json.dumps(output))
 
 
-COMMANDS = {
+COMMANDS: dict[str, tuple[Callable[..., None], str]] = {
     "serve": (serve, "run the inbox daemon"),
     "remote": (
         serve_remote,
@@ -256,6 +277,7 @@ COMMANDS = {
 
 
 SAVED_TOKEN_COMMANDS = ["token", "health"]
+CONFIGLESS_COMMANDS = ["describe", "stamp"]
 
 
 def main() -> None:
@@ -265,15 +287,16 @@ def main() -> None:
         commands.add_parser(name, help=summary)
     name = parser.parse_args().command
     command, _ = COMMANDS[name]
+    if name in CONFIGLESS_COMMANDS:
+        return command()
     try:
         config = load_config(
             read_saved_token=name in SAVED_TOKEN_COMMANDS, create_token=name == "remote"
         )
+    except ConfigError as error:
+        raise SystemExit(str(error)) from None
     except ValidationError as error:
-        first = error.errors()[0]
-        message = first["msg"].removeprefix("Value error, ")
-        field = ".".join(map(str, first["loc"]))
-        raise SystemExit(f"{field}: {message}" if field else message) from None
+        raise SystemExit(first_problem(error)) from None
     command(config)
 
 

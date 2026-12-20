@@ -6,14 +6,15 @@ from conftest import TASK, Agent, Clock
 from starlette.testclient import TestClient
 
 from human_mcp.inbox.app import create_app
-from human_mcp.inbox.github import GitHubError, PrWatcher
+from human_mcp.inbox.github import PAGE_SIZE, GitHubError, PrWatcher
 from human_mcp.store import Store
 
 pytestmark = pytest.mark.anyio
 
 PR = "https://github.com/ada/shop/pull/7"
 PULL = "repos/ada/shop/pulls/7"
-REVIEWS = f"{PULL}/reviews?per_page=100"
+REVIEWS = f"{PULL}/reviews?per_page={PAGE_SIZE}&page=1"
+REVIEWS_PAGE_2 = f"{PULL}/reviews?per_page={PAGE_SIZE}&page=2"
 
 
 class GitHub:
@@ -69,6 +70,17 @@ async def test_task_closes_when_the_human_reviews_its_pr(store: Store, agent: Ag
     assert task["result_text"] == f"Closed by itself: You reviewed {PR}: approved."
 
 
+async def test_a_review_on_a_later_page_closes_the_task(store: Store, agent: Agent) -> None:
+    task_id = await agent.request(pr=PR)
+    other = review("bob", "APPROVED", "1970-01-01T00:00:01Z")
+    mine = review("ada", "APPROVED", "1970-01-01T00:00:02Z")
+    github = GitHub(**{REVIEWS: [other] * PAGE_SIZE, REVIEWS_PAGE_2: [mine]})
+
+    await PrWatcher(store, github).check()
+
+    assert (await agent("get_human_task", task_id=task_id))["status"] == "done"
+
+
 async def test_an_older_or_other_review_leaves_the_task_open(
     store: Store, agent: Agent, clock: Clock
 ) -> None:
@@ -93,7 +105,7 @@ async def test_merged_pr_closes_the_task_and_a_closed_one_cancels_it(
         **{
             PULL: open_pull(merged_at="2026-11-23T10:00:00Z", state="closed"),
             "repos/ada/shop/pulls/8": open_pull(state="closed"),
-            "repos/ada/shop/pulls/8/reviews?per_page=100": [],
+            "repos/ada/shop/pulls/8/reviews?per_page=100&page=1": [],
         }
     )
 
@@ -138,6 +150,24 @@ async def test_inbox_says_when_it_cannot_check_github(
     github.replies[PULL] = open_pull()
     await watcher.check()
     assert "Run gh auth login" not in client_with(watcher).get("/").text
+
+
+async def test_a_pr_that_cannot_be_checked_does_not_stop_the_others(
+    store: Store, agent: Agent
+) -> None:
+    other = "https://github.com/ada/shop/pull/8"
+    broken = await agent.request(pr=PR, pr_done_when="ready")
+    healthy = await agent.request(pr=other, pr_done_when="ready")
+    github = GitHub(
+        **{PULL: GitHubError("Can't check PR 7."), "repos/ada/shop/pulls/8": open_pull(draft=False)}
+    )
+    watcher = PrWatcher(store, github)
+
+    await watcher.check()
+
+    assert (await agent("get_human_task", task_id=broken))["status"] == "pending"
+    assert (await agent("get_human_task", task_id=healthy))["status"] == "done"
+    assert watcher.problem == "Can't check PR 7."
 
 
 async def test_an_odd_github_reply_shows_as_the_problem(store: Store, agent: Agent) -> None:

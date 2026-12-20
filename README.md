@@ -91,6 +91,7 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 | `wait_seconds` | `45` | How long one `wait_for_human` call waits. Keep it under the client's tool timeout. |
 | `attachment_inline_max_bytes` | `1048576` | Largest file sent back inline. Larger files come back as a path. |
 | `max_upload_bytes` | `26214400` | Largest request the server accepts. Larger requests get a 413. |
+| `wakes` | `false` | Set by an add-on that wakes the agent when you answer. Agents then end their turn after filing a task, instead of calling `wait_for_human`. |
 
 ## Remote use
 

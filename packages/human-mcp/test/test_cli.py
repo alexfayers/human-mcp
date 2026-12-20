@@ -1,5 +1,6 @@
 import contextlib
 import http.server
+import io
 import json
 import re
 import socket
@@ -8,9 +9,12 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
+from email.message import Message
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 from pydantic import SecretStr
@@ -18,6 +22,7 @@ from pydantic import SecretStr
 from human_mcp.cli import (
     COMMANDS,
     WAKE_EXIT_CODE,
+    StampHook,
     add_on_details,
     agent_task_url,
     ensure_inbox,
@@ -69,13 +74,13 @@ def test_inbox_daemon_starts_when_it_is_not_running_and_logs_to_the_data_folder(
 
 def test_watch_wakes_the_agent_only_with_the_token_the_inbox_expects() -> None:
     with agent_endpoint("s3cret") as port:
-        once = iter([False, True])
-        rejected = watch_task(HOOK, Config(port=port), ended=lambda: next(once), pause=lambda: None)
+        with pytest.raises(SystemExit, match="HTTP Error 401"):
+            watch_task(HOOK, Config(port=port), ended=lambda: False)
         allowed = watch_task(
             HOOK, Config(port=port, token=SecretStr("s3cret")), ended=lambda: False
         )
 
-    assert (rejected, allowed) == (None, "abc done")
+    assert allowed == "abc done"
 
 
 def test_inbox_daemon_stops_promptly_while_an_agent_waits_on_a_task(tmp_path: Path) -> None:
@@ -146,8 +151,15 @@ def test_watch_ends_quietly_when_the_agent_already_knows() -> None:
     assert watch_task(HOOK, Config(), fetch, ended=lambda: False) is None
 
 
-def test_watch_keeps_waiting_while_the_inbox_daemon_restarts() -> None:
-    answers = iter([OSError("connection refused"), True])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        OSError("connection refused"),
+        HTTPError("http://inbox/", 503, "Unavailable", Message(), None),
+    ],
+)
+def test_watch_keeps_waiting_while_the_inbox_daemon_restarts(failure: OSError) -> None:
+    answers = iter([failure, True])
 
     def fetch(url: str) -> dict[str, object]:
         if isinstance(answer := next(answers), OSError):
@@ -231,7 +243,7 @@ def test_stamp_leaves_tools_that_take_no_session_alone() -> None:
         "tool_input": {"task_id": "abc"},
     }
 
-    assert stamped(hook) is None
+    assert stamped(StampHook.model_validate(hook)) is None
 
 
 def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
@@ -241,7 +253,7 @@ def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
         "tool_input": {"title": "Touch the key", "cwd": "~/git/shop"},
     }
 
-    assert stamped(hook) == {
+    assert stamped(StampHook.model_validate(hook)) == {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "allow",
@@ -374,6 +386,42 @@ def test_only_remote_makes_a_token_when_none_is_set(
     monkeypatch.setattr(sys, "argv", ["human-mcp", "remote"])
     main()
     assert started[0].token_value == (tmp_path / "token").read_text()
+
+
+@pytest.mark.parametrize("command", ["describe", "stamp"])
+def test_hook_commands_run_with_a_config_that_does_not_load(
+    container: Path, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    hook = {"tool_name": "other", "tool_input": {}, "session_id": "s"}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
+    monkeypatch.setattr(sys, "argv", ["human-mcp", command])
+
+    main()
+
+
+def test_a_config_file_that_is_not_toml_ends_the_command_in_one_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("port = ")
+    monkeypatch.setattr("human_mcp.cli.load_config", partial(load_config, config_file))
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "token"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+
+    message = str(exit_info.value)
+    assert message.startswith(f"{config_file}: ")
+    assert "\n" not in message
+
+
+def test_stamp_names_the_field_a_hook_payload_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
+    hook = {"tool_name": "mcp__human__request_human", "tool_input": {}}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "stamp"])
+
+    with pytest.raises(SystemExit, match="^session_id: Field required$"):
+        main()
 
 
 def test_health_reads_the_saved_token(container: Path, monkeypatch: pytest.MonkeyPatch) -> None:

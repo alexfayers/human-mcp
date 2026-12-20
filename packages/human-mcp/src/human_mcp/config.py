@@ -30,6 +30,10 @@ LIST_KEYS = ["notify_command"]
 TOKEN_FILE = "token"
 
 
+class ConfigError(Exception):
+    pass
+
+
 class Config(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -47,6 +51,7 @@ class Config(BaseModel):
     wait_seconds: float = 45
     attachment_inline_max_bytes: int = 1024 * 1024
     max_upload_bytes: int = 25 * 1024 * 1024
+    wakes: bool = False
 
     @model_validator(mode="after")
     def listens_only_locally_without_a_token(self) -> Self:
@@ -98,7 +103,10 @@ class Config(BaseModel):
 def load_config(
     path: Path = CONFIG_PATH, read_saved_token: bool = False, create_token: bool = False
 ) -> Config:
-    settings = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        settings = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"{path}: {error}") from error
     for key in Config.model_fields:
         if value := os.environ.get(f"{ENV_PREFIX}{key.upper()}"):
             settings[key] = shlex.split(value) if key in LIST_KEYS else value

@@ -10,6 +10,14 @@ from human_mcp.config import Config, load_config
 TOKEN = "s3cret"
 
 
+def test_environment_tells_the_server_an_add_on_wakes_the_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HUMAN_MCP_WAKES", "1")
+
+    assert load_config(tmp_path / "missing.toml").wakes is True
+
+
 def test_environment_sets_the_config_in_a_container(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
