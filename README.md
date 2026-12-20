@@ -49,10 +49,8 @@ The plugin runs the installed `human-mcp`. It also wakes Claude when you finish 
 
 ### pi
 
-From a checkout of this repo:
-
 ```sh
-pi install ./packages/pi-extension
+pi install git:github.com/alexfayers/human-mcp
 ```
 
 The extension also wakes the agent when you finish a task. It runs `human-mcp`, or the command in `HUMAN_MCP_COMMAND`, for the server and for `human-mcp watch`. It caches the output of `human-mcp describe` in `~/.cache/human-mcp`, or under `XDG_CACHE_HOME`, and refreshes it on each start. To use it without installing, set `HUMAN_MCP_COMMAND` before you start pi:

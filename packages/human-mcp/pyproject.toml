@@ -3,20 +3,33 @@ name = "human-mcp"
 version = "0.1.0"
 description = "MCP server that lets agents hand tasks to a human"
 license = "MIT"
+authors = [{ name = "alexfayers" }]
+keywords = ["mcp", "agents", "human-in-the-loop"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+]
 requires-python = ">=3.12"
 dynamic = ["readme"]
 dependencies = [
-    "anyio",
-    "jinja2",
-    "markupsafe",
+    "anyio>=4.16",
+    "jinja2>=3.1.6",
+    "markupsafe>=3.0.4",
     "mcp>=2.3,<3",
     "pydantic>=2.11",
-    "python-multipart",
+    "python-multipart>=0.0.34",
     "sqlalchemy>=2.1.9",
-    "sse-starlette",
-    "starlette",
-    "uvicorn",
+    "sse-starlette>=3.7",
+    "starlette>=1.10",
+    "uvicorn>=0.54",
 ]
+
+[project.urls]
+Homepage = "https://github.com/alexfayers/human-mcp"
+Repository = "https://github.com/alexfayers/human-mcp"
+Issues = "https://github.com/alexfayers/human-mcp/issues"
 
 [project.scripts]
 human-mcp = "human_mcp.cli:main"
