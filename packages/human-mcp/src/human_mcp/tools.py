@@ -10,6 +10,7 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 
 from human_mcp.config import Config
 from human_mcp.models import (
+    MAX_STEPS,
     Capabilities,
     Capability,
     CapabilityName,
@@ -25,6 +26,7 @@ from human_mcp.models import (
     TaskChanges,
     TaskRequest,
     Title,
+    TtlHours,
     Urgency,
 )
 from human_mcp.report import notes
@@ -37,11 +39,13 @@ WHEN_TO_USE = (
     " themselves, like reviewing a PR or marking it ready. Never use it for approvals,"
     " permission or choices you can make yourself."
 )
-HOW_TO_WAIT = {
-    False: "Then call wait_for_human until the task is no longer pending,"
-    " unless you have other work.",
-    True: "Then end your turn. You are woken when the human answers. Don't call wait_for_human.",
-}
+WAIT_THEN_POLL = (
+    "Then call wait_for_human until the task is no longer pending, unless you have other work."
+)
+WAIT_THEN_END_TURN = (
+    "Then end your turn. You are woken when the human answers. Don't call wait_for_human."
+)
+DESCRIPTION_PREFIXES = {"request_human": f"{WHEN_TO_USE}\n\n"}
 Progress = Callable[[float, float], Awaitable[None]]
 TaskResult = Annotated[CallToolResult, Task]
 
@@ -93,7 +97,7 @@ class HumanTools:
         urgency: Urgency = "blocking",
         cwd: str | None = None,
         after: str | None = None,
-        ttl_hours: float | None = None,
+        ttl_hours: TtlHours | None = None,
         pr: PrUrl | None = None,
         pr_done_when: PrDoneWhen = "reviewed",
         session: Session = None,
@@ -104,10 +108,10 @@ class HumanTools:
 
         Pick a capability from list_human_capabilities, or name a new one. Follow its notes,
         and cover every item in its required list in the title, steps, why or fields.
-        TOKEN_AND_CWD Give the user the receipt's inbox_url,
+        {token_and_cwd} Give the user the receipt's inbox_url,
         not its id.
         Keep it short. The title says what to do. Add steps only if they are not obvious:
-        at most 3, with commands in ``` fences. Add why only if it is not obvious.
+        at most {max_steps}, with commands in ``` fences. Add why only if it is not obvious.
         Ask for answers with fields: yes_no, choice (with options), text, long_text, number
         or file. Mark a field optional if you can do without it. Use needed only for what
         fields can't ask. Every task has a comment box, so don't add a comments field.
@@ -258,7 +262,10 @@ def found(task_id: str, task: Task | None) -> Task:
 
 
 def inline(path: Path, max_bytes: int) -> TextContent | ImageContent | None:
-    if path.stat().st_size > max_bytes:
+    try:
+        if path.stat().st_size > max_bytes:
+            return None
+    except FileNotFoundError:
         return None
     mime_type, _ = mimetypes.guess_type(path)
     if mime_type and mime_type.startswith("image/"):
@@ -278,15 +285,15 @@ def instructions(wakes: bool) -> str:
         " words. Name the ticket or PR it is for, and give exact URLs, accounts, filters"
         " and time ranges. Prefer console steps unless a script saves several."
         " Use fields for answers, items for parallel tasks and after for ordered steps."
-        f" {HOW_TO_WAIT[wakes]}"
+        f" {WAIT_THEN_END_TURN if wakes else WAIT_THEN_POLL}"
         " When the human asks for more info, answer only with reply_to_human, not in chat"
         " as well. A declined task says what to do next."
     )
 
 
 def describe(tool: Callable[..., object]) -> str:
-    doc = str(inspect.getdoc(tool)).replace("TOKEN_AND_CWD", TOKEN_AND_CWD)
-    return f"{WHEN_TO_USE}\n\n{doc}" if tool.__name__ == "request_human" else doc
+    doc = str(inspect.getdoc(tool)).format(token_and_cwd=TOKEN_AND_CWD, max_steps=MAX_STEPS)
+    return DESCRIPTION_PREFIXES.get(tool.__name__, "") + doc
 
 
 STAMPED_TOOLS = ("list_human_capabilities", "request_human")

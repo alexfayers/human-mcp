@@ -9,7 +9,7 @@ from mcp.types import TextContent
 
 from human_mcp.cli import command_notifier
 from human_mcp.config import Config
-from human_mcp.models import Capability, DeclineKind
+from human_mcp.models import MAX_TTL_HOURS, Capability, DeclineKind
 from human_mcp.report import DECLINED, NEXT_STEP
 from human_mcp.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools, create_server
@@ -225,6 +225,14 @@ async def test_capability_name_without_a_letter_or_digit_is_rejected(agent: Agen
 async def test_unclear_form_is_rejected(agent: Agent, form: dict[str, Any]) -> None:
     token = await agent.token()
     assert "fields" in await agent.refused("request_human", **TASK | form | {"token": token})
+
+
+@pytest.mark.parametrize("ttl_hours", [0, -1, MAX_TTL_HOURS + 1])
+async def test_ttl_outside_the_allowed_range_is_rejected(agent: Agent, ttl_hours: float) -> None:
+    error = await agent.refused(
+        "request_human", **TASK | {"ttl_hours": ttl_hours, "token": await agent.token()}
+    )
+    assert "ttl_hours" in error
 
 
 async def test_commands_do_not_count_towards_the_step_limit(agent: Agent) -> None:

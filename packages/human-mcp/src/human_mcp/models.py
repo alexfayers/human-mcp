@@ -23,6 +23,8 @@ PrUrl = Annotated[str, StringConstraints(pattern=r"^https://github\.com/[\w.-]+/
 
 MAX_STEPS = 3
 MAX_ITEMS = 10
+MAX_FIELDS = 6
+MAX_TTL_HOURS = 24 * 30
 MAX_STEP_CHARACTERS = 300
 MAX_SCRIPT_CHARACTERS = 1500
 SESSION_ID_SHOWN = 6
@@ -76,6 +78,12 @@ def distinct[T](values: list[T]) -> list[T]:
     return values
 
 
+def unique_names(fields: list["FormField"]) -> list["FormField"]:
+    if len({field.name for field in fields}) < len(fields):
+        raise ValueError("need different names")
+    return fields
+
+
 Words = Annotated[str, words()]
 Title = Annotated[str, words(80)]
 Note = Annotated[str, words(160)]
@@ -102,6 +110,7 @@ Steps = Annotated[
 FiniteNumber = Annotated[float, Field(allow_inf_nan=False)]
 SetByAddOn = Field(description="Set by the human-mcp add-on. Leave it out.")
 Session = Annotated[str | None, SetByAddOn]
+TtlHours = Annotated[float, Field(gt=0, le=MAX_TTL_HOURS)]
 
 
 class Model(BaseModel):
@@ -157,17 +166,11 @@ FormField = Annotated[YesNo | Choice | Text | LongText | Number | File, Field(di
 Answer = bool | int | float | str | list[str]
 
 
-def unique_names(fields: list[FormField]) -> list[FormField]:
-    if len({field.name for field in fields}) < len(fields):
-        raise ValueError("need different names")
-    return fields
-
-
 def comment_field(fields: list[FormField]) -> FormField | None:
     return next((field for field in fields if isinstance(field, LongText) and field.optional), None)
 
 
-Form = Annotated[list[FormField], Field(max_length=6), AfterValidator(unique_names)]
+Form = Annotated[list[FormField], Field(max_length=MAX_FIELDS), AfterValidator(unique_names)]
 
 
 def answers_model(fields: list[FormField]) -> type[Model]:

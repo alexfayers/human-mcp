@@ -348,6 +348,21 @@ async def test_agent_gets_a_path_to_a_large_attachment(client: TestClient, store
     assert (Path(path).read_bytes(), len(result.content)) == (b"a long error log", 1)
 
 
+async def test_agent_task_skips_an_attachment_that_vanished(
+    client: TestClient, agent: Agent, tmp_path: Path
+) -> None:
+    task_id = await agent.request()
+    reply(client, task_id, "done", text="Attached", files=[SCREENSHOT])
+    [path] = (await agent("get_human_task", task_id=task_id))["files"]
+    Path(path).unlink()
+    # A dangling symlink stands in for a file deleted between the folder listing and stat.
+    Path(path).symlink_to(tmp_path / "gone.png")
+
+    result = await agent.call("get_human_task", task_id=task_id)
+
+    assert (result.is_error, len(result.content)) == (False, 1)
+
+
 async def test_files_with_the_same_name_are_all_kept(client: TestClient, agent: Agent) -> None:
     task_id = await agent.request()
     logs = [("files", ("app.log", content, "text/plain")) for content in (b"first", b"second")]
