@@ -46,6 +46,7 @@ class Config(BaseModel):
     default_ttl_hours: float = 24
     wait_seconds: float = 45
     attachment_inline_max_bytes: int = 1024 * 1024
+    max_upload_bytes: int = 25 * 1024 * 1024
 
     @model_validator(mode="after")
     def listens_only_locally_without_a_token(self) -> Self:

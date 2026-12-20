@@ -21,6 +21,8 @@ from starlette.staticfiles import StaticFiles
 from human_mcp.config import LOCAL_HOSTS
 from human_mcp.inbox.auth import TokenAuth
 from human_mcp.inbox.github import PrWatcher
+from human_mcp.inbox.headers import SecurityHeaders
+from human_mcp.inbox.limits import MAX_FILES, BodyLimit
 from human_mcp.inbox.view import FIELD_PREFIX, SECRETS, masked, render
 from human_mcp.models import (
     Alert,
@@ -159,6 +161,7 @@ def create_app(
     mcp: Starlette | None = None,
     token: str | None = None,
     origins: Sequence[str] = (),
+    max_upload_bytes: int = 25 * 1024 * 1024,
 ) -> Starlette:
     def render_inbox(template: str = "inbox.html") -> str:
         return render(
@@ -184,7 +187,7 @@ def create_app(
 
     async def act(request: Request) -> Response | None:
         task_id = request.path_params["task_id"]
-        form = await request.form()
+        form = await request.form(max_files=MAX_FILES)
         try:
             reply = Reply.model_validate(dict(form))
         except ValidationError as error:
@@ -219,7 +222,7 @@ def create_app(
         return store.complete(task_id, "" if comments else text, files + field_files, values)
 
     async def add_capability(request: Request) -> None:
-        form = await request.form()
+        form = await request.form(max_files=MAX_FILES)
         try:
             summary = CAPABILITY_NAME.validate_python(form.get("summary", ""))
         except ValidationError as error:
@@ -227,7 +230,7 @@ def create_app(
         store.save_capability(summary, can=form.get("can") == "yes")
 
     async def edit_capability(request: Request) -> None:
-        form = await request.form()
+        form = await request.form(max_files=MAX_FILES)
         changes: dict[str, str | list[str]] = {}
         if "notes" in form:
             changes["notes"] = str(form["notes"]).strip()
@@ -288,6 +291,8 @@ def create_app(
             *(mcp.routes if mcp else []),
         ],
         middleware=[
+            Middleware(SecurityHeaders),
+            Middleware(BodyLimit, max_bytes=max_upload_bytes),
             *([Middleware(TokenAuth, token=token)] if token else []),
             Middleware(TrustedHostMiddleware, allowed_hosts=["*"] if token else hosts),
         ],

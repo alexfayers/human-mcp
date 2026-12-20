@@ -1,4 +1,5 @@
 import itertools
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -6,9 +7,12 @@ import pytest
 from conftest import PNG, SCREENSHOT, Agent, Clock, connect
 from mcp.types import ImageContent
 from starlette.testclient import TestClient
+from starlette.types import Message, Receive, Scope, Send
 
 from human_mcp.config import Config
 from human_mcp.inbox.app import create_app, updates
+from human_mcp.inbox.headers import SECURITY_HEADERS
+from human_mcp.inbox.limits import MAX_FILES, BodyLimit
 from human_mcp.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools
 
@@ -33,6 +37,12 @@ def reply(client: TestClient, task_id: str, action: str, **form: Any) -> int:
 async def test_inbox_opens_at_its_plain_address(client: TestClient) -> None:
     assert "Nothing to do." in client.get("/").text
     assert reply(client, "any", "done", text="Done") == 409
+
+
+async def test_inbox_responses_carry_the_security_headers(client: TestClient) -> None:
+    for path in ("/", "/health", "/missing"):
+        headers = client.get(path).headers
+        assert all(headers[name] == value for name, value in SECURITY_HEADERS.items())
 
 
 async def test_inbox_turns_away_other_hosts(client: TestClient) -> None:
@@ -346,6 +356,55 @@ async def test_files_with_the_same_name_are_all_kept(client: TestClient, agent: 
 
     files = (await agent("get_human_task", task_id=task_id))["files"]
     assert sorted(Path(path).read_bytes() for path in files) == [b"first", b"second"]
+
+
+async def test_inbox_refuses_a_declared_oversize_without_reading_the_body() -> None:
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        raise AssertionError("the app must not run")
+
+    async def receive() -> Message:
+        raise AssertionError("the body must not be read")
+
+    sent: list[Message] = []
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope: Scope = {"type": "http", "headers": [(b"content-length", b"101")]}
+    await BodyLimit(app, max_bytes=100)(scope, receive, send)
+
+    assert sent[0]["status"] == 413
+
+
+async def test_inbox_refuses_a_streamed_upload_over_the_limit(store: Store, agent: Agent) -> None:
+    client = TestClient(create_app(store, max_upload_bytes=100), base_url="http://127.0.0.1")
+    task_id = await agent.request()
+    boundary = "streamed"
+    head = f'--{boundary}\r\nContent-Disposition: form-data; name="action"\r\n\r\ndone\r\n'
+    file = (
+        f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="big.log"\r\n\r\n'
+    )
+
+    def body() -> Iterator[bytes]:
+        yield head.encode()
+        yield file.encode()
+        yield from (b"x" * 50 for _ in range(4))
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    response = client.post(
+        f"/tasks/{task_id}",
+        content=body(),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+
+    assert response.status_code == 413
+
+
+async def test_inbox_refuses_too_many_files_at_once(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+    many = [("files", (f"{n}.log", b"x", "text/plain")) for n in range(MAX_FILES + 1)]
+
+    assert reply(client, task_id, "done", text="Here", files=many) == 400
 
 
 async def test_agent_route_waits_for_the_task(

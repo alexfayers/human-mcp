@@ -92,6 +92,7 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 | `default_ttl_hours` | `24` | Hours before an unfinished task expires. |
 | `wait_seconds` | `45` | How long one `wait_for_human` call waits. Keep it under the client's tool timeout. |
 | `attachment_inline_max_bytes` | `1048576` | Largest file sent back inline. Larger files come back as a path. |
+| `max_upload_bytes` | `26214400` | Largest request the server accepts. Larger requests get a 413. |
 
 ## Remote use
 

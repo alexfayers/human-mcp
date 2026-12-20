@@ -156,6 +156,7 @@ def inbox_app(
         mcp=mcp,
         token=config.token_value,
         origins=config.inbox_origins,
+        max_upload_bytes=config.max_upload_bytes,
     )
 
 
