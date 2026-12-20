@@ -4,7 +4,7 @@ from starlette.testclient import TestClient
 from test_inbox import reply
 
 from human_mcp.models import Alert
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 
 pytestmark = pytest.mark.anyio
 

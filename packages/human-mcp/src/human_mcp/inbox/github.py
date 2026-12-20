@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 import anyio
 
-from human_mcp.store import Store, WatchedPr
+from human_mcp.store.store import Store, WatchedPr
 
 PR_POLL_SECONDS = 300
 PAGE_SIZE = 100

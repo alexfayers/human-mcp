@@ -6,14 +6,17 @@ from typing import Any
 import pytest
 from conftest import PNG, SCREENSHOT, Agent, Clock, connect
 from mcp.types import ImageContent
+from sqlalchemy import event
 from starlette.testclient import TestClient
 from starlette.types import Message, Receive, Scope, Send
+from test_groups import file_reviews
 
 from human_mcp.config import Config
 from human_mcp.inbox.app import create_app, updates
 from human_mcp.inbox.headers import SECURITY_HEADERS
 from human_mcp.inbox.limits import MAX_FILES, BodyLimit
-from human_mcp.store import ORPHANED_SECONDS, Store
+from human_mcp.store.files import Upload
+from human_mcp.store.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools
 
 pytestmark = pytest.mark.anyio
@@ -422,6 +425,20 @@ async def test_inbox_refuses_too_many_files_at_once(client: TestClient, agent: A
     assert reply(client, task_id, "done", text="Here", files=many) == 400
 
 
+async def test_a_link_in_the_files_folder_is_not_written_through(
+    client: TestClient, agent: Agent, tmp_path: Path
+) -> None:
+    task_id = await agent.request()
+    folder = tmp_path / "files" / task_id
+    folder.mkdir(parents=True)
+    (folder / "graph.png").symlink_to(tmp_path / "outside.png")
+
+    reply(client, task_id, "done", text="Attached", files=[SCREENSHOT])
+
+    assert not (tmp_path / "outside.png").exists()
+    assert (folder / "graph-2.png").read_bytes() == PNG
+
+
 async def test_agent_route_waits_for_the_task(
     client: TestClient, agent: Agent, clock: Clock
 ) -> None:
@@ -686,3 +703,61 @@ async def test_inbox_knows_no_agent_read_the_question(
     [unread] = store.inbox()
 
     assert asked.agent_waiting and not unread.agent_waiting
+
+
+async def file_work(store: Store, agent: Agent) -> None:
+    await file_reviews(agent)
+    first = await agent.request()
+    store.complete(first, "Done")
+    await agent.request(after=first)
+    store.ask(await agent.request(), "Which region?")
+
+
+async def test_the_inbox_takes_the_same_queries_however_many_tasks_it_shows(
+    store: Store, agent: Agent
+) -> None:
+    statements: list[str] = []
+    event.listen(
+        store._sessions.kw["bind"],
+        "before_cursor_execute",
+        lambda *execution: statements.append(execution[2]),
+    )
+    counts = []
+    for _ in range(2):
+        await file_work(store, agent)
+        statements.clear()
+        store.inbox()
+        counts.append(len(statements))
+
+    assert counts[0] == counts[1]
+
+
+async def test_the_store_looks_only_in_the_folders_of_tasks_with_files(
+    store: Store, agent: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for _ in range(3):
+        await agent.request()
+    answered = await agent.request()
+    store.complete(answered, "Done", [Upload("graph.png", PNG)])
+    looked: list[str] = []
+    glob, iterdir = Path.glob, Path.iterdir
+
+    def look(folder: Path, *args: Any) -> Iterator[Path]:
+        looked.append(folder.name)
+        return glob(folder, *args)
+
+    def scan(folder: Path) -> Iterator[Path]:
+        looked.append(folder.name)
+        return iterdir(folder)
+
+    monkeypatch.setattr(Path, "glob", look)
+    monkeypatch.setattr(Path, "iterdir", scan)
+
+    [*_, done] = store.inbox()
+    task = store.task(answered)
+
+    assert task
+    assert (looked, [Path(path).name for path in done.files + task.files]) == (
+        ["files", answered, answered],
+        ["graph.png", "graph.png"],
+    )

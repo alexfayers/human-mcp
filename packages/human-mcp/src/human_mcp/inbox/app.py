@@ -36,7 +36,8 @@ from human_mcp.models import (
     comment_field,
 )
 from human_mcp.report import wake
-from human_mcp.store import Store, Upload
+from human_mcp.store.files import Upload
+from human_mcp.store.store import Store
 
 AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
 MAX_AGENT_WAIT_SECONDS = 60

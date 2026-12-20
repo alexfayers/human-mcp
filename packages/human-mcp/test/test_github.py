@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 from human_mcp.inbox.app import create_app
 from human_mcp.inbox.github import PAGE_SIZE, GitHubError, PrWatcher
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 
 pytestmark = pytest.mark.anyio
 

@@ -30,7 +30,7 @@ from human_mcp.models import (
     Urgency,
 )
 from human_mcp.report import notes
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 
 TOKEN_AND_CWD = "Call list_human_capabilities with your cwd and pass its token to request_human."
 WHEN_TO_USE = (

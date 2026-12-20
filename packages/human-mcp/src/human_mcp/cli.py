@@ -22,7 +22,7 @@ from human_mcp.config import Config, ConfigError, load_config, private_data_dir
 from human_mcp.inbox.app import AGENT_TASK_PATH, MAX_AGENT_WAIT_SECONDS, Notify, create_app
 from human_mcp.inbox.github import PrWatcher
 from human_mcp.models import Alert
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 from human_mcp.tools import STAMPED_TOOLS, HumanTools, create_server, instructions
 
 SERVE = [sys.executable, "-m", "human_mcp.cli", "serve"]

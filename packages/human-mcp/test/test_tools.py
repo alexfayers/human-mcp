@@ -1,17 +1,19 @@
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 import pytest
 from conftest import INBOX_URL, TASK, Agent, Clock, connect, notified
 from mcp.types import TextContent
+from sqlalchemy import event
 
 from human_mcp.cli import command_notifier
 from human_mcp.config import Config
 from human_mcp.models import MAX_TTL_HOURS, Capability, DeclineKind
 from human_mcp.report import DECLINED, NEXT_STEP
-from human_mcp.store import ORPHANED_SECONDS, Store
+from human_mcp.store.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools, create_server
 
 pytestmark = pytest.mark.anyio
@@ -259,6 +261,26 @@ async def test_agent_can_cancel_a_pending_task(store: Store, agent: Agent) -> No
 
     assert (await agent("get_human_task", task_id=task_id))["status"] == "pending"
     assert (await agent("cancel_human_task", task_id=task_id))["status"] == "cancelled"
+
+
+async def test_a_cancelled_task_is_never_seen_unread(
+    store: Store, agent: Agent, tmp_path: Path
+) -> None:
+    task_id = await agent.request()
+    seen: list[tuple[str, bool]] = []
+
+    def look(_: object) -> None:
+        with closing(sqlite3.connect(tmp_path / "human.db")) as database:
+            seen.extend(
+                database.execute(
+                    "SELECT status, agent_read_at IS NULL OR agent_read_at < updated_at FROM tasks"
+                )
+            )
+
+    event.listen(store._sessions, "after_commit", look)
+    store.cancel(task_id)
+
+    assert ("cancelled", True) not in seen
 
 
 @pytest.mark.parametrize("kind", ["cannot", "not_now"])

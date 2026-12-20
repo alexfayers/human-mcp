@@ -6,7 +6,7 @@ from starlette.testclient import TestClient
 from test_groups import file_reviews
 
 from human_mcp.report import DECLINED
-from human_mcp.store import SECONDS_PER_HOUR, Store
+from human_mcp.store.store import SECONDS_PER_HOUR, Store
 
 pytestmark = pytest.mark.anyio
 

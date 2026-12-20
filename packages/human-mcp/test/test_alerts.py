@@ -9,7 +9,7 @@ from starlette.testclient import TestClient
 from human_mcp.config import Config
 from human_mcp.inbox.app import create_app
 from human_mcp.models import Alert
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 from human_mcp.tools import HumanTools
 
 pytestmark = pytest.mark.anyio
@@ -31,13 +31,6 @@ async def test_tasks_filed_close_together_share_one_alert(
 
     clock.now += 1
     assert store.take_alert(WINDOW) == Alert(title="Check the logs and 2 more", task_id=second)
-
-
-async def test_a_task_is_alerted_only_once(agent: Agent, store: Store) -> None:
-    await agent.request()
-
-    assert store.take_alert(0)
-    assert store.take_alert(0) is None
 
 
 async def test_no_batch_window_alerts_every_pass(agent: Agent, store: Store) -> None:

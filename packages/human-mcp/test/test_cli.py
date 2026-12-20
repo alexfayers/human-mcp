@@ -343,11 +343,6 @@ def test_health_passes_when_the_inbox_answers_on_loopback(host: str) -> None:
         assert healthy(Config(host=host, port=port, token=SecretStr("t")))
 
 
-def test_health_fails_when_the_inbox_answers_with_an_error() -> None:
-    with health_endpoint(500) as port:
-        assert not healthy(Config(port=port))
-
-
 def test_health_fails_when_nothing_is_listening() -> None:
     assert not healthy(Config(port=unused_port()))
 

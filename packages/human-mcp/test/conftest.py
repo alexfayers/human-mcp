@@ -11,7 +11,7 @@ from starlette.testclient import TestClient
 from human_mcp.cli import command_notifier
 from human_mcp.config import Config
 from human_mcp.inbox.app import create_app
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 from human_mcp.tools import HumanTools, create_server
 
 INBOX_URL = Config().inbox_url

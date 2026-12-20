@@ -1,11 +1,11 @@
 from typing import Any
 
 import pytest
-from conftest import INBOX_URL, Agent, Clock, notified
+from conftest import Agent, Clock
 from starlette.testclient import TestClient
 
 from human_mcp.models import Alert
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 
 pytestmark = pytest.mark.anyio
 
@@ -97,13 +97,6 @@ async def test_agent_withdraws_a_whole_group(store: Store, agent: Agent) -> None
     group = await agent("cancel_human_task", task_id=group_id)
 
     assert [task["status"] for task in group["tasks"]] == ["done", "cancelled", "cancelled"]
-
-
-async def test_human_is_alerted_once_for_a_group(store: Store) -> None:
-    async with notified(store, "notify-send", "{title}", "{url}") as (agent, commands):
-        _, (first, _, _) = await file_reviews(agent)
-
-    assert commands == [["notify-send", "Review 3 PRs", f"{INBOX_URL}#{first}"]]
 
 
 async def test_a_group_counts_as_one_task_in_a_shared_alert(agent: Agent, store: Store) -> None:

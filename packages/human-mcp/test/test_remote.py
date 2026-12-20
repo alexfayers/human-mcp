@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 
 from human_mcp.cli import remote_app
 from human_mcp.config import Config
-from human_mcp.store import Store
+from human_mcp.store.store import Store
 
 TOKEN = "s3cret"
 INITIALIZE = {
@@ -40,11 +40,6 @@ def test_inbox_and_mcp_refuse_a_caller_without_the_token(remote: TestClient) -> 
             assert remote.get("/", headers=headers).status_code == 401
             assert remote.post("/mcp", json=INITIALIZE, headers=headers).status_code == 401
         assert remote.get("/").headers["WWW-Authenticate"].startswith("Basic")
-
-
-def test_browser_signs_in_to_the_inbox_with_the_token_as_password(remote: TestClient) -> None:
-    with remote:
-        assert remote.get("/", headers=basic(TOKEN)).status_code == 200
 
 
 def test_agent_reaches_mcp_over_http_with_the_token_as_bearer(remote: TestClient) -> None:

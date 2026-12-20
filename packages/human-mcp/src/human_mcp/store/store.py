@@ -1,48 +1,14 @@
-import itertools
 import secrets
 import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from pathlib import Path
-from typing import Any, Literal, NamedTuple, get_args
+from typing import Any, Literal, NamedTuple
 
 import anyio
 from pydantic import TypeAdapter
-from sqlalchemy import (
-    JSON,
-    Boolean,
-    Column,
-    ColumnElement,
-    Connection,
-    Enum,
-    ForeignKey,
-    String,
-    Table,
-    case,
-    column,
-    create_engine,
-    delete,
-    event,
-    func,
-    inspect,
-    or_,
-    select,
-    table,
-    type_coerce,
-    update,
-)
+from sqlalchemy import ColumnElement, case, delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
-from sqlalchemy.ext.hybrid import hybrid_method, hybrid_property
-from sqlalchemy.orm import (
-    DeclarativeBase,
-    Mapped,
-    Session,
-    aliased,
-    mapped_column,
-    relationship,
-    sessionmaker,
-)
-from sqlalchemy.schema import CreateTable
 
 from human_mcp.models import (
     Alert,
@@ -53,16 +19,28 @@ from human_mcp.models import (
     DeclineKind,
     FormField,
     InboxTask,
-    OpenStatus,
     Pending,
     PrDoneWhen,
     Status,
     Task,
     TaskChanges,
     TaskRequest,
-    Urgency,
-    WithHuman,
     capability_id,
+)
+from human_mcp.store.files import Attachments, Upload, save_uploads
+from human_mcp.store.migrate import open_database
+from human_mcp.store.records import (
+    GROUP_RANK,
+    WITH_DETAILS,
+    CapabilityRecord,
+    GroupRecord,
+    MessageRecord,
+    TaskRecord,
+    load_task,
+    load_tasks,
+    settle,
+    task_or_member,
+    to_model,
 )
 
 SECONDS_PER_HOUR = 3600
@@ -73,208 +51,11 @@ WaitProgress = Callable[[float], Awaitable[None]]
 RECENT_SECONDS = 24 * SECONDS_PER_HOUR
 
 
-class Record(DeclarativeBase):
-    type_annotation_map = {
-        bool: Boolean(create_constraint=True),
-        Literal: Enum(native_enum=False, create_constraint=True),
-    }
-
-
-class CapabilityRecord(Record):
-    __tablename__ = "capabilities"
-
-    id: Mapped[str] = mapped_column(primary_key=True)
-    human: Mapped[str]
-    summary: Mapped[str]
-    can: Mapped[bool]
-    created_at: Mapped[float]
-    notes: Mapped[str] = mapped_column(default="")
-    required: Mapped[list[str]] = mapped_column(JSON, default=list)
-
-
-class GroupRecord(Record):
-    __tablename__ = "task_groups"
-
-    id: Mapped[str] = mapped_column(primary_key=True)
-    title: Mapped[str]
-    as_answered: Mapped[bool]
-    tasks: Mapped[list["TaskRecord"]] = relationship(
-        back_populates="group", order_by="TaskRecord.number"
-    )
-
-
-class MessageRecord(Record):
-    __tablename__ = "messages"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"))
-    author: Mapped[Author]
-    text: Mapped[str]
-    created_at: Mapped[float]
-
-
-class TaskRecord(Record):
-    __tablename__ = "tasks"
-
-    number: Mapped[int] = mapped_column(primary_key=True)
-    id: Mapped[str] = mapped_column(unique=True)
-    human: Mapped[str]
-    capability: Mapped[str] = mapped_column(default="")
-    title: Mapped[str]
-    steps: Mapped[str]
-    needed: Mapped[str]
-    why: Mapped[str | None]
-    urgency: Mapped[Urgency]
-    agent: Mapped[str | None]
-    cwd: Mapped[str | None]
-    session: Mapped[str | None]
-    session_label: Mapped[str | None]
-    status: Mapped[Status]
-    decline_kind: Mapped[DeclineKind | None]
-    result_text: Mapped[str | None]
-    created_at: Mapped[float]
-    updated_at: Mapped[float]
-    expires_at: Mapped[float]
-    last_waited_at: Mapped[float | None]
-    agent_read_at: Mapped[float | None]
-    notified_at: Mapped[float | None]
-    fields: Mapped[list[Any]] = mapped_column(JSON, default=list)
-    answers: Mapped[dict[str, Answer] | None] = mapped_column(JSON(none_as_null=True))
-    group_id: Mapped[str | None] = mapped_column(ForeignKey("task_groups.id"))
-    after: Mapped[str | None]
-    pr: Mapped[str | None]
-    pr_done_when: Mapped[PrDoneWhen | None]
-
-    group: Mapped[GroupRecord | None] = relationship(back_populates="tasks")
-    messages: Mapped[list[MessageRecord]] = relationship(order_by=MessageRecord.id)
-
-    @hybrid_property
-    def open(self) -> bool:
-        return self.status in get_args(OpenStatus)
-
-    @open.inplace.expression
-    @classmethod
-    def _open_expression(cls) -> ColumnElement[bool]:
-        return cls.status.in_(get_args(OpenStatus))
-
-    @property
-    def queue(self) -> tuple[bool, str]:
-        return self.open, capability_id(self.capability)
-
-    @property
-    def needs_agent(self) -> bool:
-        return self.status not in get_args(WithHuman)
-
-    @hybrid_property
-    def unread(self) -> bool:
-        return self.agent_read_at is None or self.agent_read_at < self.updated_at
-
-    @unread.inplace.expression
-    @classmethod
-    def _unread_expression(cls) -> ColumnElement[bool]:
-        return cls.agent_read_at.is_(None) | (cls.agent_read_at < cls.updated_at)
-
-    @hybrid_method
-    def orphaned(self, cutoff: float) -> bool:
-        if self.status == "needs_info":
-            return self.unread and self.updated_at < cutoff
-        waited = self.last_waited_at or self.created_at
-        return self.status in get_args(WithHuman) and waited < cutoff
-
-    @orphaned.expression
-    @classmethod
-    def _orphaned_expression(cls, cutoff: float) -> ColumnElement[bool]:
-        waited = func.coalesce(cls.last_waited_at, cls.created_at)
-        return ((cls.status == "needs_info") & cls.unread & (cls.updated_at < cutoff)) | (
-            cls.status.in_(get_args(WithHuman)) & (waited < cutoff)
-        )
-
-    @property
-    def question_read(self) -> bool:
-        asked = [message.created_at for message in self.messages if message.author == "human"]
-        return (
-            self.status == "needs_info"
-            and self.agent_read_at is not None
-            and bool(asked)
-            and self.agent_read_at >= max(asked)
-        )
-
-    @property
-    def group_title(self) -> str | None:
-        return self.group.title if self.group else None
-
-    @property
-    def group_position(self) -> int:
-        return self.group.tasks.index(self) + 1 if self.group else 0
-
-    @property
-    def group_size(self) -> int:
-        return len(self.group.tasks) if self.group else 0
-
-
-EARLIER = aliased(TaskRecord, name="earlier")
-FOLLOWS_EARLIER = or_(TaskRecord.after == EARLIER.id, TaskRecord.after == EARLIER.group_id)
-UNDONE = (EARLIER.status != "done") & ~EARLIER.open
-RENAMED_OUTCOMES: dict[tuple[object, object], dict[str, str]] = {
-    ("failed", None): {"status": "declined", "decline_kind": "cannot"},
-    ("declined", "too_much_effort"): {"decline_kind": "not_now"},
-}
-SQLITE_MASTER = table("sqlite_master", column("name", String), column("sql", String))
-
-
-def task_or_member(task_id: str) -> ColumnElement[bool]:
-    return or_(TaskRecord.id == task_id, TaskRecord.group_id == task_id)
-
-
 class WatchedPr(NamedTuple):
     task_id: str
     pr: str
     done_when: PrDoneWhen
     created_at: float
-
-
-class Upload(NamedTuple):
-    name: str
-    data: bytes
-    field: str | None = None
-
-
-def save_file(folder: Path, name: str, data: bytes) -> Path:
-    safe = Path(Path(name.replace("\0", "")).name.lstrip(".") or "attachment")
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / safe
-    for copy in itertools.count(2):
-        if not path.exists():
-            break
-        path = folder / f"{safe.stem}-{copy}{safe.suffix}"
-    path.write_bytes(data)
-    return path
-
-
-GROUP_RANK: tuple[OpenStatus, ...] = ("needs_info", "pending", "waiting")
-
-
-def group_status(tasks: list[Task]) -> Status:
-    statuses = {task.status for task in tasks}
-    return next((status for status in GROUP_RANK if status in statuses), "done")
-
-
-def use_wal_and_foreign_keys(connection: Any, _: Any) -> None:
-    connection.execute("PRAGMA journal_mode = WAL")
-    connection.execute("PRAGMA foreign_keys = ON")
-
-
-def as_stored(column: Column[Any]) -> ColumnElement[Any]:
-    return (
-        type_coerce(column, String).label(column.name) if isinstance(column.type, Enum) else column
-    )
-
-
-def upgraded(row: dict[str, Any]) -> dict[str, Any]:
-    renamed = RENAMED_OUTCOMES.get((row.get("status"), row.get("decline_kind")), {})
-    if "status" in row and "notified_at" not in row:
-        renamed = renamed | {"notified_at": row["updated_at"]}
-    return row | renamed
 
 
 class Store:
@@ -291,12 +72,7 @@ class Store:
         self._sleep = sleep
         self._poll_seconds = poll_seconds
         self._files = data_dir / "files"
-        engine = create_engine(
-            f"sqlite:///{data_dir / 'human.db'}", connect_args={"check_same_thread": False}
-        )
-        event.listen(engine, "connect", use_wal_and_foreign_keys)
-        self._sessions = sessionmaker(engine, expire_on_commit=False)
-        self._migrate()
+        self._sessions = open_database(data_dir / "human.db")
 
     def claim_orphans(self, cwd: str | None, session: str, session_label: str | None) -> None:
         task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
@@ -307,9 +83,7 @@ class Store:
             TaskRecord.session.is_distinct_from(session),
             TaskRecord.orphaned(self._clock() - ORPHANED_SECONDS),
         )
-        self._update(
-            task_or_group.in_(orphans), settle=True, session=session, session_label=session_label
-        )
+        self._update(task_or_group.in_(orphans), session=session, session_label=session_label)
 
     def capabilities(self, cwd: str | None = None, session: str | None = None) -> Capabilities:
         return Capabilities(
@@ -376,15 +150,14 @@ class Store:
     def inbox(self) -> list[InboxTask]:
         now = self._clock()
         with self._sessions.begin() as session:
-            self._settle(session)
-            saved = {
-                saved_id: required
-                for saved_id, required in session.execute(
+            settle(session, self._clock())
+            saved = dict(
+                session.execute(
                     select(CapabilityRecord.id, CapabilityRecord.required).where(
                         CapabilityRecord.human == self.human
                     )
-                )
-            }
+                ).all()
+            )
             tasks = session.scalars(
                 select(TaskRecord)
                 .where(
@@ -393,31 +166,30 @@ class Store:
                     TaskRecord.open | (TaskRecord.updated_at > now - RECENT_SECONDS),
                 )
                 .order_by(TaskRecord.created_at, TaskRecord.number)
+                .options(*WITH_DETAILS)
             ).all()
-            first_created: dict[tuple[bool, str], float] = {}
-            for task in tasks:
-                first_created.setdefault(task.queue, task.created_at)
+            files = Attachments.scan(self._files)
+            follows = load_tasks(session, (task.after for task in tasks if task.after), files)
+            first_created = {task.queue: task.created_at for task in reversed(tasks)}
             return [
-                self._model(
+                to_model(
                     InboxTask,
                     task,
-                    follows=task.after and self._task(session, task.after),
+                    files,
+                    follows=follows.get(task.after) if task.after else None,
                     capability_saved=capability_id(task.capability) in saved,
                     capability_required=saved.get(capability_id(task.capability), []),
                     age_seconds=now - task.created_at,
                     agent_waiting=not task.orphaned(now - ORPHANED_SECONDS),
                 )
-                for task in sorted(
-                    tasks,
-                    key=lambda task: first_created[task.queue],
-                )
+                for task in sorted(tasks, key=lambda task: first_created[task.queue])
             ]
 
     def take_alert(self, batch_seconds: float) -> Alert | None:
         now = self._clock()
         mine = TaskRecord.human == self.human
         with self._sessions.begin() as session:
-            self._settle(session)
+            settle(session, self._clock())
             last = session.scalar(select(func.max(TaskRecord.notified_at)).where(mine))
             if last is not None and last > now - batch_seconds:
                 return None
@@ -444,7 +216,7 @@ class Store:
 
     def watched_prs(self) -> list[WatchedPr]:
         with self._sessions.begin() as session:
-            self._settle(session)
+            settle(session, self._clock())
             rows = session.execute(
                 select(
                     TaskRecord.id, TaskRecord.pr, TaskRecord.pr_done_when, TaskRecord.created_at
@@ -465,8 +237,8 @@ class Store:
 
     def task(self, task_id: str) -> Task | None:
         with self._sessions.begin() as session:
-            self._settle(session)
-            return self._task(session, task_id)
+            settle(session, self._clock())
+            return load_task(session, task_id, Attachments(self._files))
 
     def form(self, task_id: str) -> tuple[list[FormField], str]:
         with self._sessions.begin() as session:
@@ -476,7 +248,7 @@ class Store:
         return ([], "") if row is None else (FORM.validate_python(row.fields), row.needed)
 
     def mark_read(self, task_id: str) -> None:
-        self._update(task_or_member(task_id), agent_read_at=self._clock())
+        self._update(task_or_member(task_id), agent_read_at=self._clock(), settling=False)
 
     def unread(self, task_id: str) -> bool:
         with self._sessions.begin() as session:
@@ -487,14 +259,14 @@ class Store:
         self, task_id: str, seconds: float, progress: WaitProgress | None = None
     ) -> Task | None:
         start = tick = self._clock()
-        self._update(task_or_member(task_id), last_waited_at=start)
+        self._update(task_or_member(task_id), last_waited_at=start, settling=False)
         while (task := self.task(task_id)) and not task.needs_agent:
             now = self._clock()
             if now >= start + seconds:
                 break
             if now >= tick + PROGRESS_SECONDS:
                 tick = now
-                self._update(task_or_member(task_id), last_waited_at=now)
+                self._update(task_or_member(task_id), last_waited_at=now, settling=False)
                 if progress:
                     await progress(now - start)
             await self._sleep(
@@ -510,11 +282,7 @@ class Store:
         answers: dict[str, Answer] | None = None,
     ) -> bool:
         folder = self._files / task_id
-        field_files: dict[str, list[str]] = {}
-        for upload in files:
-            path = save_file(folder, upload.name, upload.data)
-            if upload.field:
-                field_files.setdefault(upload.field, []).append(str(path))
+        field_files = save_uploads(folder, files)
         closed = self._close(
             task_id, "done", text, answers=None if answers is None else answers | field_files
         )
@@ -526,9 +294,7 @@ class Store:
         return self._close(task_id, "declined", reason, kind)
 
     def cancel(self, task_id: str) -> bool:
-        closed = self._close(task_id, "cancelled", None)
-        self.mark_read(task_id)
-        return closed
+        return self._close(task_id, "cancelled", None, read=True)
 
     def ask(self, task_id: str, question: str) -> bool:
         return self._talk(task_id, "human", question, before="pending", after="needs_info")
@@ -550,7 +316,7 @@ class Store:
     ) -> bool:
         now = self._clock()
         with self._sessions.begin() as session:
-            self._settle(session)
+            settle(session, self._clock())
             task = session.scalar(
                 select(TaskRecord).where(TaskRecord.id == task_id, TaskRecord.status == before)
             )
@@ -572,33 +338,6 @@ class Store:
             created_at=now,
             updated_at=now,
             expires_at=now + ttl_hours * SECONDS_PER_HOUR,
-        )
-
-    def _model[T: Task](
-        self, model: type[T], record: TaskRecord | GroupRecord, **details: Any
-    ) -> T:
-        attributes = {
-            name: getattr(record, name) for name in model.model_fields if hasattr(record, name)
-        }
-        files = sorted(map(str, (self._files / record.id).glob("*")))
-        return model.model_validate(attributes | {"files": files} | details, from_attributes=True)
-
-    def _task(self, session: Session, task_id: str) -> Task | None:
-        task = session.scalar(select(TaskRecord).where(TaskRecord.id == task_id))
-        return self._group(session, task_id) if task is None else self._model(Task, task)
-
-    def _group(self, session: Session, group_id: str) -> Task | None:
-        group = session.get(GroupRecord, group_id)
-        if group is None:
-            return None
-        tasks = [self._model(Task, task) for task in group.tasks]
-        needs_agent = not any(task.open for task in group.tasks) or any(
-            task.needs_agent
-            and (task.status == "needs_info" or (group.as_answered and task.unread))
-            for task in group.tasks
-        )
-        return self._model(
-            Task, group, status=group_status(tasks), needs_agent=needs_agent, tasks=tasks
         )
 
     def _capabilities(self, *, can: bool) -> list[Capability]:
@@ -629,7 +368,7 @@ class Store:
         if session_id is not None:
             query = query.where(TaskRecord.session == session_id)
         with self._sessions.begin() as session:
-            self._settle(session)
+            settle(session, self._clock())
             return [Pending.model_validate(row._asdict()) for row in session.execute(query)]
 
     def _close(
@@ -639,84 +378,23 @@ class Store:
         result_text: str | None,
         decline_kind: DeclineKind | None = None,
         answers: dict[str, Answer] | None = None,
+        *,
+        read: bool = False,
     ) -> bool:
+        now = self._clock()
         return self._update(
             task_or_member(task_id) & TaskRecord.open,
-            settle=True,
             status=status,
             result_text=result_text,
             decline_kind=decline_kind,
             answers=answers,
-            updated_at=self._clock(),
+            updated_at=now,
+            agent_read_at=now if read else TaskRecord.agent_read_at,
         )
 
-    def _update(self, where: ColumnElement[bool], *, settle: bool = False, **values: Any) -> bool:
+    def _update(self, where: ColumnElement[bool], *, settling: bool = True, **values: Any) -> bool:
         with self._sessions.begin() as session:
-            if settle:
-                self._settle(session)
+            if settling:
+                settle(session, self._clock())
             updated = session.connection().execute(update(TaskRecord).where(where).values(values))
             return updated.rowcount > 0
-
-    def _migrate(self) -> None:
-        with self._sessions.begin() as session:
-            connection = session.connection()
-            stored = dict(session.execute(select(SQLITE_MASTER.c.name, SQLITE_MASTER.c.sql)).all())
-            tables = Record.metadata.sorted_tables
-            compiled = {
-                table.name: str(CreateTable(table).compile(connection)).strip() for table in tables
-            }
-            if all(stored.get(name) == sql for name, sql in compiled.items()):
-                return
-            rows = {
-                table.name: [
-                    upgraded(row._asdict())
-                    for row in session.execute(
-                        select(
-                            *(as_stored(table.c[name]) for name in self._columns(connection, table))
-                        ).order_by(column("rowid"))
-                    )
-                ]
-                for table in tables
-                if table.name in stored
-            }
-            Record.metadata.drop_all(connection)
-            Record.metadata.create_all(connection)
-            for table in tables:
-                if rows.get(table.name):
-                    session.execute(table.insert(), rows[table.name])
-
-    @staticmethod
-    def _columns(connection: Connection, table: Table) -> list[str]:
-        stored = {each["name"] for each in inspect(connection).get_columns(table.name)}
-        return [each.name for each in table.c if each.name in stored]
-
-    def _settle(self, session: Session) -> None:
-        now = self._clock()
-        session.execute(
-            update(TaskRecord)
-            .where(TaskRecord.open, TaskRecord.expires_at <= now)
-            .values(status="expired", updated_at=now)
-        )
-        session.execute(
-            update(TaskRecord)
-            .where(
-                TaskRecord.status == "waiting",
-                ~select(EARLIER).where(FOLLOWS_EARLIER, EARLIER.status != "done").exists(),
-            )
-            .values(status="pending", updated_at=now)
-        )
-        while follow_ups := session.execute(
-            select(TaskRecord, EARLIER)
-            .join(EARLIER, FOLLOWS_EARLIER)
-            .where(TaskRecord.status == "waiting", UNDONE)
-            .order_by(EARLIER.number)
-        ).all():
-            first_undone: dict[TaskRecord, TaskRecord] = {}
-            for task, earlier in follow_ups:
-                first_undone.setdefault(task, earlier)
-            for task, earlier in first_undone.items():
-                task.status, task.updated_at = "cancelled", now
-                task.result_text = (
-                    f"Cancelled because the task it follows, {earlier.id}, is {earlier.status}."
-                )
-            session.flush()

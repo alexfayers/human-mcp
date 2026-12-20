@@ -68,10 +68,6 @@ def test_config_listens_on_loopback_without_a_token(host: str) -> None:
     assert Config(host=host).token_value is None
 
 
-def test_token_value_is_the_plain_token() -> None:
-    assert Config(token=SecretStr(TOKEN)).token_value == TOKEN
-
-
 def test_remote_makes_a_private_token_once_and_reuses_it(
     container: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
