@@ -1,12 +1,12 @@
 :root {
   color-scheme: light dark;
   --page: #f6f6f4; --card: #fff; --text: #1c1c1c; --muted: #77777a; --line: #e4e4e0;
-  --soft: #f1f1ee; --accent: #2b59c3; --on-accent: #fff; --warn: #b45309;
+  --soft: #f1f1ee; --accent: #2b59c3; --on-accent: #fff; --warn: #b45309; --danger: #c62828;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #121213; --card: #1b1b1d; --text: #ececec; --muted: #8e8e93; --line: #2c2c2f;
-    --soft: #242427; --accent: #7aa2f7; --on-accent: #10131a; --warn: #f0a75a;
+    --soft: #242427; --accent: #7aa2f7; --on-accent: #10131a; --warn: #f0a75a; --danger: #f07178;
   }
 }
 * { box-sizing: border-box; }
@@ -128,7 +128,9 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .task form > .question { width: min(32rem, calc(100% - 2rem)); padding: 1.25rem; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
 .question::backdrop { background: rgb(0 0 0 / .45); }
 .question .field { display: block; }
-[data-confirm][data-armed] { color: var(--warn); }
+[data-confirm]:hover:not(:disabled), .quiet[data-confirm]:hover:not(:disabled), [data-confirm][data-armed] {
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
 
 .secrets { margin-top: .75rem; padding: .75rem .9rem; border-radius: 10px; background: var(--soft); }
 .secrets p { margin: 0; color: var(--warn); font-size: .875rem; }
@@ -155,7 +157,19 @@ mark { background: none; color: var(--warn); text-decoration: underline; }
 .panel h3 { font-size: .8rem; font-weight: 500; color: var(--muted); margin: 2rem 0 .75rem; }
 .panel > header + .list { margin-top: 1.5rem; }
 .add-capability { display: flex; gap: .75rem; margin-top: 1.25rem; }
-.add-capability input, .add-capability select {
-  background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .4rem .6rem;
+:is(select, input[type=text], input[type=number], .add-capability button) {
+  height: 2.25rem; padding: 0 .75rem; font: inherit; font-size: .875rem; line-height: 1.25;
+  border: 1px solid var(--line); border-radius: 8px;
 }
-.add-capability input { flex: 1; }
+textarea { font-size: .875rem; line-height: 1.25; border-radius: 8px; }
+:root select {
+  appearance: none; padding-right: 2rem; cursor: pointer; background-color: var(--card);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: calc(100% - 1.05rem) 50%, calc(100% - .75rem) 50%;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+:root .field select { background-color: var(--page); height: auto; padding-block: .5rem; }
+.add-capability input { flex: 1; background: var(--card); }
+.add-capability button { background: var(--soft); font-weight: 500; }
