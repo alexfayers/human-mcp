@@ -125,19 +125,10 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .attach { position: relative; overflow: hidden; }
 .attach input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .options { display: flex; flex-wrap: wrap; gap: 1.1rem; margin-top: .6rem; }
-.remember { display: flex; align-items: center; gap: .6rem; }
-.remember input {
-  appearance: none; position: relative; margin: 0; flex: none; width: 1.6rem; height: .95rem; cursor: pointer;
-  border-radius: 1rem; background: color-mix(in srgb, var(--muted) 45%, transparent);
-  transition: background .15s;
-}
-.remember input::before {
-  content: ""; position: absolute; top: 2px; left: 2px; width: calc(.95rem - 4px); height: calc(.95rem - 4px);
-  border-radius: 50%; background: var(--card); transition: transform .15s;
-}
-.remember input:checked { background: var(--accent); }
-.remember input:checked::before { transform: translateX(.65rem); }
-.remember input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.task form > .question { width: min(32rem, calc(100% - 2rem)); padding: 1.25rem; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
+.question::backdrop { background: rgb(0 0 0 / .45); }
+.question .field { display: block; }
+[data-confirm][data-armed] { color: var(--warn); }
 
 .secrets { margin-top: .75rem; padding: .75rem .9rem; border-radius: 10px; background: var(--soft); }
 .secrets p { margin: 0; color: var(--warn); font-size: .875rem; }

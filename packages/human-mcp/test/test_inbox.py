@@ -173,12 +173,35 @@ async def test_human_remembers_a_new_capability_on_completion(
 ) -> None:
     task_id = await agent.request()
 
-    reply(client, task_id, "done", text="2% errors", remember="on")
+    reply(client, task_id, "done", text="2% errors")
 
     [capability] = (await agent("list_human_capabilities"))["can"]
     assert capability["summary"] == "Read dashboards for shop"
     await agent.request(capability=capability["id"])
-    assert 'name="remember"' not in client.get("/").text
+    assert "remember" not in client.get("/").text
+
+
+async def test_only_done_and_cannot_save_a_capability(client: TestClient, agent: Agent) -> None:
+    reply(client, await agent.request(), "not_now")
+    reply(client, await agent.request(), "ask", question="Which region?")
+    assert (await agent("list_human_capabilities"))["can"] == []
+
+    reply(client, await agent.request(), "cannot")
+
+    capabilities = await agent("list_human_capabilities")
+    assert [c["summary"] for c in capabilities["cannot"]] == ["Read dashboards for shop"]
+
+
+async def test_cannot_needs_a_second_click_and_ask_opens_a_dialog(
+    client: TestClient, agent: Agent
+) -> None:
+    await agent.request()
+
+    page = client.get("/").text
+
+    assert "data-confirm=" in page
+    assert "<dialog" in page
+    assert 'name="question"' in page
 
 
 async def test_human_can_skip_a_task_for_now_without_a_reason(
@@ -269,7 +292,7 @@ async def test_human_and_agent_talk_before_the_task_is_done(
 ) -> None:
     task_id = await agent.request()
 
-    reply(client, task_id, "ask", text="Which region?")
+    reply(client, task_id, "ask", question="Which region?")
     asked = await agent("wait_for_human", task_id=task_id)
     await agent("reply_to_human", task_id=task_id, text="Ireland")
 
@@ -282,22 +305,9 @@ async def test_human_and_agent_talk_before_the_task_is_done(
     assert "Send to agent" not in page
 
 
-async def test_human_who_does_not_care_lets_the_agent_decide(
-    client: TestClient, agent: Agent
-) -> None:
-    task_id = await agent.request(fields=FORM)
-    assert "I don't care" in client.get("/").text
-
-    assert reply(client, task_id, "dont_care", text="Either is fine.") == 200
-
-    task = await agent("get_human_task", task_id=task_id)
-    assert task["status"] == "done"
-    assert task["result_text"] == "The human has no preference. Decide yourself. Either is fine."
-
-
 async def test_agent_changes_the_task_the_human_sent_back(client: TestClient, agent: Agent) -> None:
     task_id = await agent.request()
-    reply(client, task_id, "ask", text="Make it a yes or no")
+    reply(client, task_id, "ask", question="Make it a yes or no")
 
     revised = await agent(
         "revise_human_task",
@@ -320,7 +330,7 @@ async def test_inbox_shows_when_the_agent_has_read_the_question(
     client: TestClient, agent: Agent
 ) -> None:
     task_id = await agent.request()
-    reply(client, task_id, "ask", text="Which region?")
+    reply(client, task_id, "ask", question="Which region?")
     unread = client.get("/").text
 
     await agent("get_human_task", task_id=task_id)
@@ -452,11 +462,11 @@ async def test_agent_route_waits_for_the_task(
     assert client.get(f"{route}?wait=nan").status_code == 400
 
 
-@pytest.mark.parametrize("action", ["done", "ask"])
+@pytest.mark.parametrize("action, field", [("done", "text"), ("ask", "question")])
 async def test_human_cannot_send_an_empty_answer(
-    client: TestClient, agent: Agent, action: str
+    client: TestClient, agent: Agent, action: str, field: str
 ) -> None:
-    assert reply(client, await agent.request(), action, text=" ") == 400
+    assert reply(client, await agent.request(), action, **{field: " "}) == 400
 
 
 async def test_a_task_that_asks_for_nothing_is_answered_by_done(
@@ -508,7 +518,7 @@ async def test_agents_comment_field_takes_the_place_of_the_comment_box(
     await agent.request(fields=[COMMENTS])
 
     page = client.get("/").text
-    assert page.count("<textarea") == 1
+    assert page.count('<textarea name="text"') == 1
     assert ('<textarea name="text" required placeholder="Needed to send to the agent">') in page
 
 

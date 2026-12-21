@@ -57,20 +57,24 @@
       <div class="row">
         <button class="primary" name="action" value="done">Done</button>
         <button class="quiet" name="action" value="dont_care" title="The agent decides itself.">I don't care</button>
-        <button class="quiet" name="action" value="ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask for what's missing, or for changes"{% endif %}>Need more info</button>
+        <button type="button" class="quiet ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask for what's missing, or for changes"{% endif %}>Need more info</button>
         <div class="end">
           {% for kind, label, title in DECLINE_BUTTONS %}
-          <button class="quiet" name="action" value="{{ kind }}" title="{{ title | safe }}">{{ label | safe }}</button>
+          <button class="quiet" name="action" value="{{ kind }}" title="{{ title | safe }}"{% if kind == "cannot" %} data-confirm="Sure? Stop asking"{% endif %}>{{ label | safe }}</button>
           {% endfor %}
         </div>
       </div>
       <div class="options">
         {{ attach("files", "Attach files", " required") }}
-        {% if not task.capability_saved %}
-        <label class="remember quiet"><input type="checkbox" name="remember" checked>Remember whether I can do "{{ task.capability }}" tasks</label>
-        {% endif %}
       </div>
       <p class="error" role="alert"></p>
     </div>
+    <dialog class="question">
+      <label class="field"><span>What do you need to know?</span><textarea name="question"></textarea></label>
+      <div class="row">
+        <button class="primary" name="action" value="ask">Send</button>
+        <button type="button" class="quiet cancel">Cancel</button>
+      </div>
+    </dialog>
   </form>
 </article>

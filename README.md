@@ -56,6 +56,10 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 Answer each task with Done, I don't care, Need more info, Not now or Can't do this.
 
+- Need more info opens a box for your question.
+- Can't do this asks you to click twice. Agents then stop asking for that kind of task.
+- Done saves that kind of task as one you can do. The other answers save nothing.
+
 Under "Capabilities", add notes and required items for each capability.
 
 ## Notifications

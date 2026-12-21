@@ -54,7 +54,7 @@ Notify = Callable[[Alert], None]
 class Reply(BaseModel):
     action: Literal["done", "dont_care", "ask"] | DeclineKind
     text: str = ""
-    remember: bool = False
+    question: str = ""
     secrets: Literal["mask", "send"] | None = None
 
 
@@ -191,6 +191,8 @@ def create_app(
             reply = Reply.model_validate(dict(form))
         except ValidationError as error:
             raise HTTPException(400, "Unknown action.") from error
+        if reply.action == "ask":
+            reply.text = reply.question
         if reply.secrets is None and SECRETS.search(reply.text):
             warning = render("secrets.html", task_id=task_id, reply=reply)
             retarget = {"HX-Retarget": f"#secrets-{task_id}", "HX-Reswap": "innerHTML"}
@@ -207,7 +209,7 @@ def create_app(
                 closed = store.decline(task_id, decline_kind, text)
         if not closed:
             raise HTTPException(409, "This task is no longer open.")
-        if reply.remember:
+        if reply.action in ("done", "cannot"):
             store.remember(task_id)
         return None
 
