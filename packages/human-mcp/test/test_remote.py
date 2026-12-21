@@ -8,6 +8,7 @@ from starlette.testclient import TestClient
 from human_mcp.cli import remote_app
 from human_mcp.config import Config
 from human_mcp.store.store import Store
+from human_mcp.version import API_VERSION, VERSION
 
 TOKEN = "s3cret"
 INITIALIZE = {
@@ -111,6 +112,7 @@ def test_health_check_needs_no_token(remote: TestClient) -> None:
         ("GET", "/events"),
         ("GET", "/static/inbox.css"),
         ("GET", "/api/agent/tasks/abc"),
+        ("GET", "/api/agent/version"),
         ("GET", "/mcp"),
         ("POST", "/mcp"),
         ("POST", "/tasks/abc"),
@@ -147,3 +149,14 @@ def test_browser_origin_must_match_in_scheme_host_and_port_when_a_token_is_set(
     with TestClient(app, base_url="http://box.example.com:8765") as client:
         headers = basic(TOKEN) | {"Origin": origin}
         assert client.post("/tasks/any", data=answer, headers=headers).status_code == status
+
+
+def test_version_endpoint_tells_an_agent_the_versions(remote: TestClient) -> None:
+    with remote:
+        response = remote.get("/api/agent/version", headers={"Authorization": f"Bearer {TOKEN}"})
+
+    assert response.json() == {"version": VERSION, "api_version": API_VERSION}
+
+
+def test_health_check_does_not_reveal_the_version(remote: TestClient) -> None:
+    assert remote.get("/health").text == "ok"

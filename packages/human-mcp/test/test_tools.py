@@ -17,6 +17,7 @@ from human_mcp.models import MAX_TTL_HOURS, Alert, Capability, DeclineKind
 from human_mcp.report import DECLINED, NEXT_STEP
 from human_mcp.store.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools, create_server
+from human_mcp.version import VERSION
 
 pytestmark = pytest.mark.anyio
 
@@ -674,3 +675,7 @@ async def test_store_renames_outcomes_an_older_version_wrote(tmp_path: Path, clo
         ("declined", "not_now"),
         ("declined", "cannot"),
     ]
+
+
+def test_server_reports_the_package_version(tools: HumanTools) -> None:
+    assert create_server(tools)._lowlevel_server.version == VERSION
