@@ -40,6 +40,7 @@ from human_mcp.cli import (
 from human_mcp.config import HOST, Config, load_config
 from human_mcp.models import STAMPED_TOOLS, TaskRequest
 from human_mcp.tools import HumanTools, create_server, instructions
+from human_mcp.version import VERSION
 
 
 def unused_port() -> int:
@@ -291,6 +292,7 @@ def test_watch_stops_quietly_once_the_session_has_ended() -> None:
 
 def test_add_ons_learn_the_steering_text_and_which_tools_take_the_session() -> None:
     assert add_on_details() == {
+        "version": VERSION,
         "instructions": instructions(wakes=True),
         "stamped_tools": ["list_human_capabilities", "request_human"],
         "wake_exit_code": WAKE_EXIT_CODE,
@@ -465,3 +467,13 @@ def test_serve_remote_reloads_with_the_saved_token(
     monkeypatch.setattr("human_mcp.cli.inbox_server", capture)
     serve_remote(Config(host="0.0.0.0", token=SecretStr("saved")))
     assert reloads[0]().token_value == "saved"
+
+
+def test_describe_prints_the_relay_version(
+    container: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "describe"])
+
+    main()
+
+    assert json.loads(capsys.readouterr().out)["version"] == VERSION
