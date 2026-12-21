@@ -6,9 +6,13 @@
 			"package-name": "human-mcp",
 			"include-component-in-tag": false,
 			"extra-files": [
+				{ "type": "generic", "path": "README.md" },
 				{ "type": "json", "path": "package.json", "jsonpath": "$.version" },
 				{ "type": "toml", "path": "packages/human-mcp/pyproject.toml", "jsonpath": "$.project.version" },
-				{ "type": "toml", "path": "packages/human-mcp/uv.lock", "jsonpath": "$.package[?(@.name.value=='human-mcp')].version" }
+				{ "type": "toml", "path": "packages/human-mcp/uv.lock", "jsonpath": "$.package[?(@.name.value=='human-mcp')].version" },
+				{ "type": "json", "path": "packages/claude-plugin/.mcp.json", "jsonpath": "$.mcpServers.human.args[0]" },
+				{ "type": "json", "path": "packages/claude-plugin/hooks/hooks.json", "jsonpath": "$.hooks[*][*].hooks[*].args[0]" },
+				{ "type": "generic", "path": "packages/pi-extension/index.ts" }
 			]
 		}
 	}

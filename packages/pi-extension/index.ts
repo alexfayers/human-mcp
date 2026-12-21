@@ -1,5 +1,5 @@
 // Connects pi to human-mcp and wakes the agent when the human answers a task.
-// Env: HUMAN_MCP_COMMAND (default "human-mcp"), XDG_CACHE_HOME (where the describe output is cached)
+// Env: HUMAN_MCP_COMMAND (default "uvx human-mcp@<release>"), XDG_CACHE_HOME (where the describe output is cached)
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 const NAME = "human-mcp";
 const SERVER = "human";
 const TOOL_PREFIX = `mcp__${SERVER}__`;
-const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "human-mcp").split(" ");
+const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "uvx human-mcp@0.2.0").split(" "); // x-release-please-version
 
 type AddOnDetails = { instructions: string; stamped_tools: string[]; wake_exit_code: number };
 type McpResult = { structuredContent?: { structuredContent?: { id?: string } } };
@@ -112,7 +112,7 @@ export default function (pi: ExtensionAPI) {
 			writeCache(key, details);
 		} else if (!details) {
 			const reason = described.stderr.includes("ENOENT")
-				? `\`${COMMAND}\` not found on PATH. Run \`uv tool install "git+https://github.com/alexfayers/human-mcp#subdirectory=packages/human-mcp"\` or set \`HUMAN_MCP_COMMAND\`.`
+				? `\`${COMMAND}\` not found on PATH. Install uv or set \`HUMAN_MCP_COMMAND\`.`
 				: described.stderr;
 			ctx.ui.notify(`${NAME}: describe failed, so the agent gets no human-mcp instructions, tool calls are not stamped with the session and answers will not wake it. ${reason}`, "warning");
 		}
