@@ -7,6 +7,7 @@ import os
 import select
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from collections.abc import Callable, Mapping
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError
 
+import httpx2
 from pydantic import BaseModel, ValidationError
 
 from human_mcp.config import (
@@ -39,6 +41,7 @@ if TYPE_CHECKING:
 SERVE = [sys.executable, "-m", "human_mcp.cli", "serve"]
 INBOX_LOG = "inbox.log"
 HEALTH_TIMEOUT_SECONDS = 1
+WEBHOOK_TIMEOUT_SECONDS = 10
 SHUTDOWN_GRACE_SECONDS = 1
 FETCH_TIMEOUT_SECONDS = MAX_AGENT_WAIT_SECONDS * 2
 RETRY_SECONDS = 5
@@ -68,6 +71,16 @@ def run_detached(command: list[str], log: Path | None = None) -> None:
         )
 
 
+def fill(value: Any, title: str, url: str) -> Any:
+    if isinstance(value, str):
+        return value.replace("{title}", title).replace("{url}", url)
+    if isinstance(value, list):
+        return [fill(item, title, url) for item in value]
+    if isinstance(value, dict):
+        return {key: fill(item, title, url) for key, item in value.items()}
+    return value
+
+
 def command_notifier(
     config: Callable[[], Config] = load_config, run: Callable[[list[str]], object] = run_detached
 ) -> Notify:
@@ -75,7 +88,36 @@ def command_notifier(
         settings = config()
         if command := settings.notify_command:
             url = settings.task_url(alert.task_id)
-            run([part.replace("{title}", alert.title).replace("{url}", url) for part in command])
+            run(fill(command, alert.title, url))
+
+    return notify
+
+
+def webhook_notifier(
+    config: Callable[[], Config] = load_config, post: Callable[..., Any] = httpx2.post
+) -> Notify:
+    def notify(alert: Alert) -> None:
+        settings = config()
+        if webhook := settings.notify_webhook:
+            url = settings.task_url(alert.task_id)
+            body = fill(settings.notify_webhook_body, alert.title, url)
+            response = post(str(webhook), json=body, timeout=WEBHOOK_TIMEOUT_SECONDS)
+            if response.is_error:
+                print(f"notify webhook failed: HTTP {response.status_code}", file=sys.stderr)
+
+    return notify
+
+
+def notify_all(*notifiers: Notify) -> Notify:
+    def run(notifier: Notify, alert: Alert) -> None:
+        try:
+            notifier(alert)
+        except Exception as error:
+            print(f"notify failed: {error}", file=sys.stderr)
+
+    def notify(alert: Alert) -> None:
+        for notifier in notifiers:
+            threading.Thread(target=run, args=(notifier, alert), daemon=True).start()
 
     return notify
 
@@ -173,7 +215,7 @@ def inbox_app(
     return create_app(
         store,
         config.inbox_hosts,
-        command_notifier(reload),
+        notify_all(command_notifier(reload), webhook_notifier(reload)),
         lambda: reload().notify_batch_seconds,
         PrWatcher(store),
         mcp=mcp,

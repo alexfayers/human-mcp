@@ -1,5 +1,6 @@
 services:
   human-mcp:
+    build: .
     image: ghcr.io/alexfayers/human-mcp:latest
     ports:
       # Plain HTTP: put a TLS proxy in front to reach it from other hosts.
@@ -7,6 +8,8 @@ services:
     environment:
       HUMAN_MCP_TOKEN: ${HUMAN_MCP_TOKEN:-}
       HUMAN_MCP_PUBLIC_URL: ${HUMAN_MCP_PUBLIC_URL:-}
+      HUMAN_MCP_NOTIFY_WEBHOOK: ${HUMAN_MCP_NOTIFY_WEBHOOK:-}
+      HUMAN_MCP_NOTIFY_WEBHOOK_BODY: ${HUMAN_MCP_NOTIFY_WEBHOOK_BODY:-}
     volumes:
       - data:/data
     restart: unless-stopped

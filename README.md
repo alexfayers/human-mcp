@@ -86,7 +86,7 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 
 ## Config
 
-`~/.config/human-mcp/config.toml`, or under `XDG_CONFIG_HOME`. Every key is optional. An environment variable named `HUMAN_MCP_` plus the key in capitals, such as `HUMAN_MCP_PORT`, overrides the file. In an environment variable, write `notify_command` as one string. It is split like a shell command line.
+`~/.config/human-mcp/config.toml`, or under `XDG_CONFIG_HOME`. Every key is optional. An environment variable named `HUMAN_MCP_` plus the key in capitals, such as `HUMAN_MCP_PORT`, overrides the file. In an environment variable, write `notify_command` as one string. It is split like a shell command line. Write `notify_webhook_body` as JSON.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -97,6 +97,8 @@ Under "Capabilities", add a note to a capability, like "I can't paste", and list
 | `data_dir` | `~/.local/share/human-mcp`, or under `XDG_DATA_HOME` | Database, attached files and the inbox log. |
 | `server_url` | none | Address of a remote server, for example `https://inbox.example.com`. `stdio`, `watch` and `health` use it instead of the local inbox. Send the `token` with it. |
 | `notify_command` | none | Command to run for each batch of new tasks, as a list. `{title}` and `{url}` are filled in, for example `["notify-send", "{title}", "{url}"]`. |
+| `notify_webhook` | none | URL to POST to for each batch of new tasks. |
+| `notify_webhook_body` | `{"title": "{title}", "url": "{url}"}` | JSON object to send. `{title}` and `{url}` are filled in every string, at any depth. Slack: `{"text": "{title} {url}"}`. Discord: `{"content": "{title} {url}"}`. ntfy: `{"topic": "mytopic", "title": "{title}", "click": "{url}", "actions": [{"action": "view", "label": "Open", "url": "{url}"}]}`. |
 | `notify_batch_seconds` | `60` | New tasks within this many seconds share one notification. |
 | `public_url` | none | Inbox address to use in links, for example `https://inbox.example.com`. The inbox still listens on `host`. Without a `token`, that is `127.0.0.1` with no auth, so put your own auth in front of it, covering the agent API too. |
 | `default_ttl_hours` | `24` | Hours before an unfinished task expires. |
