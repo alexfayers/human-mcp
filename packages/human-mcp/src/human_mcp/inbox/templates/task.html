@@ -50,7 +50,7 @@
       {% set optional = task.fields or not task.needed %}
       <label class="field">
         {% if optional %}<span>Comments<small>optional</small></span>{% else %}<span>Your answer</span>{% endif %}
-        {{ comment_box("text", " required", optional) }}
+        {{ comment_box("text", "") }}
       </label>
       {% endif %}
       <div class="secrets" id="secrets-{{ task.id }}"></div>

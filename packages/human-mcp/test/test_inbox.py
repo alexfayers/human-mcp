@@ -529,7 +529,6 @@ async def test_inbox_asks_for_each_form_field(client: TestClient, agent: Agent) 
     assert '<input type="number" step="any" name="field:count" required>' in page
     assert '<input type="text" name="field:note">' in page
     assert "<span>Comments<small>optional</small></span>" in page
-    assert 'placeholder="Needed to send to the agent"' in page
 
 
 async def test_agents_comment_field_takes_the_place_of_the_comment_box(
@@ -539,7 +538,7 @@ async def test_agents_comment_field_takes_the_place_of_the_comment_box(
 
     page = client.get("/").text
     assert page.count('<textarea name="text"') == 1
-    assert ('<textarea name="text" required placeholder="Needed to send to the agent">') in page
+    assert ('<textarea name="text" required></textarea>') in page
 
 
 async def test_agent_gets_the_answers_to_its_form(client: TestClient, agent: Agent) -> None:
