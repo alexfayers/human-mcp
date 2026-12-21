@@ -1,3 +1,4 @@
+import os
 import socket
 import threading
 import time
@@ -85,6 +86,14 @@ async def notified(store: Store, *command: str) -> AsyncIterator[tuple[Agent, li
         yield agent, commands
     if alert := store.take_alert(0):
         notify(alert)
+
+
+@pytest.fixture(autouse=True)
+def isolated_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in [name for name in os.environ if name.startswith("HUMAN_MCP_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
 
 
 @pytest.fixture
