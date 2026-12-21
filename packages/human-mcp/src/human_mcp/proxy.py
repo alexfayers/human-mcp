@@ -14,10 +14,11 @@ from mcp.types import (
     CallToolResult,
     ListToolsResult,
     PaginatedRequestParams,
+    TextContent,
 )
 
 from human_mcp.config import Config
-from human_mcp.tools import instructions
+from human_mcp.tools import TOOL_NAMES, instructions
 from human_mcp.version import API_VERSION, SUPPORTED_API_VERSIONS, VERSION, VERSION_PATH
 
 UPDATE_HINT = (
@@ -149,9 +150,14 @@ def proxy_server(remote: Remote, wakes: bool) -> Server:
     async def list_tools(
         _: ServerRequestContext, params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        return await remote.list_tools(cursor=params.cursor if params else None)
+        listed = await remote.list_tools(cursor=params.cursor if params else None)
+        listed.tools = [tool for tool in listed.tools if tool.name in TOOL_NAMES]
+        return listed
 
     async def call_tool(_: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        if params.name not in TOOL_NAMES:
+            unknown = TextContent(type="text", text=f"Unknown tool: {params.name}")
+            return CallToolResult(content=[unknown], is_error=True)
         return await remote.call_tool(params.name, params.arguments)
 
     return Server(

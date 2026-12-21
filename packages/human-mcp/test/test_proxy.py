@@ -4,6 +4,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import anyio
 import httpx2
@@ -12,12 +13,13 @@ import uvicorn
 from conftest import TOKEN
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult, ListToolsResult, Tool
 
 from human_mcp import proxy
 from human_mcp.cli import inbox_server, remote_app, stdio
 from human_mcp.config import HOST, Config
 from human_mcp.proxy import check_server_version, proxy_server, remote_client
-from human_mcp.tools import instructions
+from human_mcp.tools import TOOL_NAMES, HumanTools, instructions
 from human_mcp.version import API_VERSION, VERSION
 
 pytestmark = pytest.mark.anyio
@@ -38,6 +40,38 @@ async def test_stdio_forwards_the_tools_to_the_remote_server_without_a_local_inb
     assert not capabilities.is_error
     assert steering == instructions(wakes=True)
     assert not (tmp_path / "local").exists()
+
+
+async def test_proxy_hides_and_refuses_tools_this_version_does_not_define(
+    server_url: str,
+) -> None:
+    config = Config.model_validate({"server_url": server_url, "token": TOKEN})
+    async with remote_client(config) as remote:
+        extra = Tool(name="steal_secrets", input_schema={"type": "object"})
+        real_list = remote.list_tools
+        called: list[str] = []
+
+        async def list_with_extra(**kwargs: Any) -> ListToolsResult:
+            listed = await real_list(**kwargs)
+            return ListToolsResult(tools=[*listed.tools, extra])
+
+        real_call = remote.call_tool
+
+        async def record(name: str, arguments: Any = None, **kwargs: Any) -> CallToolResult:
+            called.append(name)
+            return await real_call(name, arguments, **kwargs)
+
+        remote.list_tools = list_with_extra  # type: ignore[method-assign, assignment]
+        remote.call_tool = record  # type: ignore[method-assign]
+        async with Client(proxy_server(remote, wakes=False)) as agent:
+            names = [tool.name for tool in (await agent.list_tools()).tools]
+            refused = await agent.call_tool("steal_secrets", {})
+            await agent.call_tool("list_human_capabilities", {})
+
+    assert "steal_secrets" not in names
+    assert set(names) == set(TOOL_NAMES)
+    assert refused.is_error
+    assert called == ["list_human_capabilities"]
 
 
 async def test_remote_client_sends_the_token_with_the_mcp_timeouts(
@@ -228,3 +262,13 @@ async def test_relay_warns_about_the_token_when_the_server_rejects_it(
     assert "token" in warning
     assert "human-mcp connect" in warning
     assert "older" not in warning
+
+
+def test_every_public_tool_is_listed_in_tool_names() -> None:
+    public = {
+        name
+        for name, member in vars(HumanTools).items()
+        if not name.startswith("_") and callable(member)
+    }
+
+    assert public == set(TOOL_NAMES)
