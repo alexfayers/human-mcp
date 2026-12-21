@@ -1,4 +1,6 @@
 import itertools
+import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,29 @@ async def test_inbox_page_versions_its_static_links(client: TestClient) -> None:
     text = client.get("/").text
     assert f"/static/inbox.css?v={v}" in text
     assert f"/static/inbox.js?v={v}" in text
+
+
+async def test_inbox_policy_allows_only_its_own_scripts_and_styles(client: TestClient) -> None:
+    headers = client.get("/").headers
+
+    assert headers["Content-Security-Policy"] == (
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    )
+    assert headers["Referrer-Policy"] == "no-referrer"
+
+
+async def test_inbox_page_turns_off_htmx_eval_and_foreign_requests(client: TestClient) -> None:
+    page = client.get("/").text
+    [config] = re.findall(r'<meta name="htmx-config" content=\'([^\']*)\'>', page)
+
+    assert json.loads(config) == {
+        "allowEval": False,
+        "allowScriptTags": False,
+        "selfRequestsOnly": True,
+        "includeIndicatorStyles": False,
+    }
+    assert page.index("htmx-config") < page.index("htmx.min.js")
 
 
 async def test_inbox_responses_carry_the_security_headers(client: TestClient) -> None:
