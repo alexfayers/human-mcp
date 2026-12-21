@@ -67,7 +67,8 @@ def from_this_site(
     if origin is None:
         return True
     if not token_required:
-        return urlsplit(origin).hostname in hosts
+        address = urlsplit(origin)
+        return address.hostname in hosts and address.port == request.url.port
     return origin in [*origins, f"{request.url.scheme}://{request.headers.get('host')}"]
 
 

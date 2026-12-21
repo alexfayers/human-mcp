@@ -92,6 +92,7 @@ async def test_inbox_turns_away_other_hosts(client: TestClient) -> None:
         {"Sec-Fetch-Site": "cross-site"},
         {"Sec-Fetch-Site": "same-site"},
         {"Origin": "https://evil.example"},
+        {"Origin": "http://localhost:9999"},
     ],
 )
 async def test_other_websites_cannot_answer_tasks(
@@ -114,7 +115,7 @@ async def test_other_websites_cannot_answer_tasks(
     "headers",
     [
         {"Sec-Fetch-Site": "same-origin", "Origin": "https://inbox.tunnel.example"},
-        {"Origin": "http://localhost:8765"},
+        {"Origin": "http://localhost"},
     ],
 )
 async def test_the_inbox_page_and_tunnels_to_it_can_answer_tasks(
