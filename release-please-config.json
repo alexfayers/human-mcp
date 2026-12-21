@@ -6,6 +6,7 @@
 			"package-name": "human-mcp",
 			"include-component-in-tag": false,
 			"extra-files": [
+				{ "type": "generic", "path": "README.md" },
 				{ "type": "json", "path": "package.json", "jsonpath": "$.version" },
 				{ "type": "toml", "path": "packages/human-mcp/pyproject.toml", "jsonpath": "$.project.version" },
 				{ "type": "toml", "path": "packages/human-mcp/uv.lock", "jsonpath": "$.package[?(@.name.value=='human-mcp')].version" },

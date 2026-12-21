@@ -43,6 +43,7 @@ test("release-please bumps every pinned file", () => {
 		"packages/claude-plugin/.mcp.json",
 		"packages/claude-plugin/hooks/hooks.json",
 		"packages/pi-extension/index.ts",
+		"README.md",
 	]) {
 		assert.ok(extraPaths.includes(path), path);
 	}
