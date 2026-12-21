@@ -294,7 +294,6 @@ def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
     assert stamped(StampHook.model_validate(hook)) == {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
             "updatedInput": {
                 "title": "Touch the key",
                 "cwd": "~/git/shop",
@@ -302,6 +301,19 @@ def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
             },
         }
     }
+
+
+def test_stamp_never_grants_permission() -> None:
+    hook = {
+        "session_id": "5e55i0n-id",
+        "tool_name": "mcp__plugin_human-mcp_human__request_human",
+        "tool_input": {"title": "Touch the key"},
+    }
+
+    output = stamped(StampHook.model_validate(hook))
+
+    assert output is not None
+    assert "permissionDecision" not in output["hookSpecificOutput"]
 
 
 def test_watch_ignores_a_task_that_already_needs_the_agent() -> None:

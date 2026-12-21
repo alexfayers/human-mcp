@@ -357,7 +357,6 @@ def stamped(hook: StampHook) -> dict[str, Any] | None:
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
             "updatedInput": {**hook.tool_input, "session": hook.session_id},
         }
     }
