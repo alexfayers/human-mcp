@@ -28,6 +28,7 @@ from human_mcp.cli import (
     agent_task_url,
     ensure_inbox,
     fetch_json,
+    handed_task_id,
     health,
     healthy,
     inbox_server,
@@ -122,7 +123,7 @@ def fetch_until_closed(url: str) -> None:
         fetch_json(url)
 
 
-TASK_ID = "abc"
+TASK_ID = "abcdefghijklmnopqrstuv"
 CLAUDE_HOOKS = Path(__file__).parents[2] / "claude-plugin" / "hooks" / "hooks.json"
 
 HOOK = {
@@ -534,3 +535,10 @@ def test_claude_hook_matchers_are_anchored() -> None:
         matcher = re.compile(hooks[event][0]["matcher"])
         assert matcher.search(name)
         assert not matcher.search(f"x{name}")
+
+
+@pytest.mark.parametrize("task_id", ["../../admin", "abc?x=1", "short", "a" * 23])
+def test_watch_ignores_a_task_id_that_is_not_one_of_ours(task_id: str) -> None:
+    waited = {"id": task_id, "status": "pending", "needs_agent": False}
+
+    assert handed_task_id(waited) is None

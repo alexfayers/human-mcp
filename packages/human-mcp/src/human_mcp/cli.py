@@ -4,6 +4,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError
+from urllib.parse import quote
 
 import httpx2
 from pydantic import BaseModel, ValidationError
@@ -136,6 +138,7 @@ def healthy(config: Config) -> bool:
         return False
 
 
+TASK_ID = re.compile(r"[A-Za-z0-9_-]{22}")
 SERVER_TOOL_PREFIX = "mcp__plugin_human-mcp_human__"
 PI_TOOL_PREFIX = "mcp__human__"
 
@@ -148,7 +151,10 @@ def handed_task_id(value: object) -> str | None:
             return None
     if isinstance(value, dict):
         if {"id", "status", "needs_agent"} <= value.keys():
-            return None if value.get("needs_agent") else str(value["id"])
+            task_id = str(value["id"])
+            if value.get("needs_agent") or not TASK_ID.fullmatch(task_id):
+                return None
+            return task_id
         value = list(value.values())
     if isinstance(value, list):
         return next(filter(None, map(handed_task_id, value)), None)
@@ -172,7 +178,7 @@ def fetch_json(url: str, token: str | None = None) -> Any:
 
 
 def agent_task_url(config: Config, task_id: str) -> str:
-    path = AGENT_TASK_PATH.format(task_id=task_id)
+    path = AGENT_TASK_PATH.format(task_id=quote(task_id, safe=""))
     return f"{config.client_url}{path}?wait={MAX_AGENT_WAIT_SECONDS}"
 
 
