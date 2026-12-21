@@ -71,7 +71,7 @@ class Config(BaseModel):
     public_url: SecureUrl | None = None
     server_url: SecureUrl | None = None
     notify_command: list[str] | None = None
-    notify_webhook: HttpUrl | None = None
+    notify_webhook: SecureUrl | None = None
     notify_webhook_body: dict[str, Any] = {"title": "{title}", "url": "{url}"}
     notify_batch_seconds: float = 60
     default_ttl_hours: float = 24
