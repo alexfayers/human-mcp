@@ -14,7 +14,7 @@ Use request_human only for something you can't do yourself: a command or query y
 
 | Tool | Does |
 | --- | --- |
-| `list_human_capabilities` | Lists what the human can and can't do, what the agent does itself (`agent_can`), the human's notes and required items for each, and open tasks. It also takes over orphaned tasks in the same `cwd`. |
+| `list_human_capabilities` | Lists what the human can and can't do, what the agent does itself (`agent_can`), the human's notes and required items for each, and open tasks. It also takes over orphaned tasks in the same `cwd` that have no session, or whose session hasn't been seen for an hour. |
 | `request_human` | Files a task. With a `pr` URL, the task closes by itself once the human reviews the PR or marks it ready. |
 | `get_human_task` | Reads a task. |
 | `wait_for_human` | Waits for the human to answer. |

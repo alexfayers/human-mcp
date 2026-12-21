@@ -28,7 +28,7 @@ from human_mcp.models import (
 from human_mcp.store.capabilities import CapabilityStore
 from human_mcp.store.files import Attachments, Upload, save_uploads
 from human_mcp.store.migrate import open_database
-from human_mcp.store.owners import follows, owned_by, owns
+from human_mcp.store.owners import ORPHANED_SECONDS, follows, orphans, owned_by, owns, touch
 from human_mcp.store.records import (
     GROUP_RANK,
     WITH_DETAILS,
@@ -45,7 +45,6 @@ from human_mcp.store.records import (
 
 SECONDS_PER_HOUR = 3600
 FORM = TypeAdapter(list[FormField])
-ORPHANED_SECONDS = 5 * 60
 PROGRESS_SECONDS = 15
 WaitProgress = Callable[[float], Awaitable[None]]
 RECENT_SECONDS = 24 * SECONDS_PER_HOUR
@@ -72,18 +71,25 @@ class Store(CapabilityStore):
         self._sleep = sleep
         self._poll_seconds = poll_seconds
         self._files = data_dir / "files"
-        self._sessions = open_database(data_dir / "human.db")
+        self._sessions = open_database(data_dir / "human.db", clock())
 
-    def claim_orphans(self, cwd: str | None, session: str, session_label: str | None) -> None:
-        task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
-        orphans = select(task_or_group).where(
-            TaskRecord.human == self.human,
-            TaskRecord.cwd == cwd,
-            TaskRecord.open,
-            TaskRecord.session.is_distinct_from(session),
-            TaskRecord.orphaned(self._clock() - ORPHANED_SECONDS),
-        )
-        self._update(task_or_group.in_(orphans), session=session, session_label=session_label)
+    def seen(self, session: str | None) -> None:
+        if session:
+            with self._sessions.begin() as db:
+                touch(db, session, self._clock())
+
+    def claim_orphans(self, cwd: str | None, session: str, session_label: str | None) -> set[str]:
+        now = self._clock()
+        with self._sessions.begin() as db:
+            settle(db, now)
+            touch(db, session, now)
+            claimed = set(db.scalars(orphans(self.human, cwd, session, now).distinct()))
+            db.execute(
+                update(TaskRecord)
+                .where(func.coalesce(TaskRecord.group_id, TaskRecord.id).in_(claimed))
+                .values(session=session, session_label=session_label)
+            )
+        return claimed
 
     def capabilities(self, cwd: str | None = None, session: str | None = None) -> Capabilities:
         return Capabilities(

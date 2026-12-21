@@ -59,6 +59,13 @@ class GroupRecord(Record):
     )
 
 
+class SessionRecord(Record):
+    __tablename__ = "sessions"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    last_seen_at: Mapped[float]
+
+
 class MessageRecord(Record):
     __tablename__ = "messages"
 

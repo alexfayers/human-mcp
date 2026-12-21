@@ -82,9 +82,11 @@ class HumanTools:
         before you ask again. A pending task marked orphaned was left by a session that
         ended: read it with get_human_task, or cancel it with cancel_human_task.
         """
-        if session:
-            self._store.claim_orphans(cwd, session, session_label)
-        return self._store.capabilities(cwd, session)
+        claimed = self._store.claim_orphans(cwd, session, session_label) if session else set()
+        capabilities = self._store.capabilities(cwd, session)
+        for task in capabilities.pending:
+            task.orphaned = task.orphaned or task.id in claimed
+        return capabilities
 
     def request_human(
         self,
@@ -130,6 +132,7 @@ class HumanTools:
         To review a GitHub PR or mark it ready, pass its URL as pr, or on each item, and set
         pr_done_when. Leave out fields: the task closes by itself once the human does it.
         """
+        self._store.seen(session)
         capabilities = self._store.capabilities(cwd, session)
         saved = checked_capability(capability, token, capabilities)
         request = TaskRequest(
@@ -173,6 +176,7 @@ class HumanTools:
 
     def get_human_task(self, task_id: str, session: Session = None) -> TaskResult:
         """Read a task's status and result without waiting."""
+        self._store.seen(session)
         return self._result(self._task(task_id, session), session)
 
     async def wait_for_human(
@@ -182,6 +186,7 @@ class HumanTools:
         report_progress: Annotated[Progress | None, Resolve(progress_reporter)] = None,
     ) -> TaskResult:
         """Wait a while for the human to finish a task. Call again while it is pending."""
+        self._store.seen(session)
         total = self._config.wait_seconds
 
         async def progress(waited: float) -> None:
@@ -229,6 +234,7 @@ class HumanTools:
         session: Session,
         changes: TaskChanges | None = None,
     ) -> CallToolResult:
+        self._store.seen(session)
         task = self._task(task_id, session)
         if not self._store.reply(task_id, text, changes, owner=session):
             raise ToolError(
@@ -238,6 +244,7 @@ class HumanTools:
 
     def cancel_human_task(self, task_id: str, session: Session = None) -> TaskResult:
         """Withdraw a task, or the unfinished tasks in a group."""
+        self._store.seen(session)
         self._task(task_id, session)
         self._store.cancel(task_id, owner=session)
         return self.get_human_task(task_id, session)
@@ -246,6 +253,7 @@ class HumanTools:
         """Save that you do this kind of task yourself, after the human sent a task back
         with "Do it yourself" and you did it. Pass the task id. Don't call it if it failed.
         """
+        self._store.seen(session)
         self._task(task_id, session)
         if not self._store.confirm_agent_can(task_id, owner=session):
             raise ToolError("That task was not sent back with Do it yourself.")

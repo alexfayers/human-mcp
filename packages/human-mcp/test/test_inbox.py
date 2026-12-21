@@ -18,7 +18,8 @@ from human_mcp.inbox.app import create_app, updates
 from human_mcp.inbox.headers import SECURITY_HEADERS
 from human_mcp.inbox.limits import MAX_FILES, BodyLimit
 from human_mcp.store.files import Upload
-from human_mcp.store.store import ORPHANED_SECONDS, Store
+from human_mcp.store.owners import ORPHANED_SECONDS
+from human_mcp.store.store import Store
 from human_mcp.tools import HumanTools
 
 pytestmark = pytest.mark.anyio

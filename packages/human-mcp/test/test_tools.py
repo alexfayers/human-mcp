@@ -16,8 +16,8 @@ from human_mcp.cli import command_notifier, notify_all, webhook_notifier
 from human_mcp.config import Config
 from human_mcp.models import MAX_TTL_HOURS, Alert, Capability, DeclineKind, TaskRequest
 from human_mcp.report import DECLINED, NEXT_STEP
-from human_mcp.store.owners import NoTask
-from human_mcp.store.store import ORPHANED_SECONDS, Store
+from human_mcp.store.owners import ABANDONED_SECONDS, ORPHANED_SECONDS, NoTask
+from human_mcp.store.store import Store
 from human_mcp.tools import HumanTools, create_server
 from human_mcp.version import VERSION
 
@@ -176,11 +176,12 @@ async def test_reading_a_task_another_session_just_took_leaves_it_unread(
 
 async def test_wait_stops_once_another_session_takes_the_task(tmp_path: Path, clock: Clock) -> None:
     async def taken_over(_: float) -> None:
-        clock.now += ORPHANED_SECONDS + 1
+        clock.now += ABANDONED_SECONDS + 1
         store.claim_orphans("~/git/shop", "session-b", None)
 
     store = Store(tmp_path, human="ada", clock=clock, sleep=taken_over)
-    task_id = store.request(task_request(cwd="~/git/shop", session="session-a"), ttl_hours=1)
+    task_id = store.request(task_request(cwd="~/git/shop", session="session-a"), ttl_hours=48)
+    store.seen("session-a")
 
     assert await store.wait_until_needs_agent(task_id, 60 * 60, owner="session-a") is None
     assert await store.wait_until_needs_agent(task_id, 0, owner="session-a") is None
@@ -191,7 +192,7 @@ async def test_task_tools_work_when_either_side_has_no_session(
     store: Store, agent: Agent, tool: str, arguments: dict[str, str]
 ) -> None:
     unbound = await agent.request()
-    bound = await agent.request(session="session-a")
+    bound = await agent.request(session="session-a", ttl_hours=48)
     for task_id in (unbound, bound):
         store.ask(task_id, "Which PR?")
 
@@ -202,8 +203,8 @@ async def test_task_tools_work_when_either_side_has_no_session(
 async def test_new_session_takes_over_an_orphaned_task(
     store: Store, agent: Agent, clock: Clock
 ) -> None:
-    task_id = await agent.request(cwd="~/git/shop", session="old")
-    clock.now += ORPHANED_SECONDS + 1
+    task_id = await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS + 1
 
     capabilities = await agent(
         "list_human_capabilities", cwd="~/git/shop", session="new", session_label="fix-ci"
@@ -216,9 +217,112 @@ async def test_new_session_takes_over_an_orphaned_task(
     assert (task.session, task.session_label) == ("new", "fix-ci")
 
 
-async def test_new_session_leaves_a_watched_task_alone(agent: Agent, clock: Clock) -> None:
+async def test_with_the_default_ttl_a_task_is_taken_over_only_after_its_session_is_gone(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
     task_id = await agent.request(cwd="~/git/shop", session="old")
-    clock.now += ORPHANED_SECONDS
+    clock.now += ABANDONED_SECONDS - 1
+    before = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+    clock.now += 2
+
+    after = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert before["pending"] == []
+    assert [task["id"] for task in after["pending"]] == [task_id]
+
+
+async def test_a_task_just_taken_over_stays_with_its_new_session(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS + 1
+    await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="newer")
+
+    assert capabilities["pending"] == []
+    assert {task.session for task in store.inbox()} == {"new"}
+
+
+async def test_new_session_takes_over_a_question_its_owner_read_and_left(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    store.ask(task_id, "Which PR?")
+    await agent("get_human_task", task_id=task_id, session="old")
+    clock.now += ABANDONED_SECONDS + 1
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert [task["id"] for task in capabilities["pending"]] == [task_id]
+    await agent("reply_to_human", task_id=task_id, text="PR 1", session="new")
+
+
+async def test_new_session_leaves_a_question_its_owner_is_working_on(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    store.ask(task_id, "Which PR?")
+    clock.now += ABANDONED_SECONDS
+    await agent("list_human_capabilities", cwd="~/git/other", session="old")
+    clock.now += 1
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert capabilities["pending"] == []
+    assert {task.session for task in store.inbox()} == {"old"}
+
+
+async def test_new_session_leaves_tasks_of_a_session_busy_elsewhere(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS - 1
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert capabilities["pending"] == []
+    assert {task.session for task in store.inbox()} == {"old"}
+
+
+async def test_new_session_takes_over_a_task_with_no_session(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request(cwd="~/git/shop")
+    clock.now += ORPHANED_SECONDS + 1
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert [task["id"] for task in capabilities["pending"]] == [task_id]
+
+
+async def test_new_session_leaves_a_task_of_a_session_never_seen(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    store.request(task_request(cwd="~/git/shop", session="ghost"), ttl_hours=48)
+    clock.now += ABANDONED_SECONDS + 1
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert capabilities["pending"] == []
+
+
+async def test_new_session_takes_over_while_a_task_with_no_session_is_watched(
+    agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    watched = await agent.request(cwd="~/git/other", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS + 1
+    await agent("wait_for_human", task_id=watched)
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert [task["id"] for task in capabilities["pending"]] == [task_id]
+
+
+async def test_new_session_leaves_a_watched_task_alone(agent: Agent, clock: Clock) -> None:
+    task_id = await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS
     await agent("wait_for_human", task_id=task_id)
 
     capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
@@ -226,9 +330,23 @@ async def test_new_session_leaves_a_watched_task_alone(agent: Agent, clock: Cloc
     assert capabilities["pending"] == []
 
 
+async def test_new_session_leaves_tasks_of_a_session_still_waiting_on_another(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    watched = await agent.request(cwd="~/git/other", session="old", title="Watched", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS + 1
+    await agent("wait_for_human", task_id=watched, session="old")
+
+    capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert capabilities["pending"] == []
+    assert {task.session for task in store.inbox()} == {"old"}
+
+
 async def test_new_session_takes_orphans_only_from_its_own_cwd(agent: Agent, clock: Clock) -> None:
-    await agent.request(cwd="~/git/other", session="old")
-    clock.now += ORPHANED_SECONDS + 1
+    await agent.request(cwd="~/git/other", session="old", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS + 1
 
     capabilities = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
 
@@ -239,9 +357,9 @@ async def test_new_session_takes_the_whole_orphaned_group(
     store: Store, agent: Agent, clock: Clock
 ) -> None:
     group = await agent.request(
-        cwd="~/git/shop", session="old", items=[{"title": "PR 1"}, {"title": "PR 2"}]
+        cwd="~/git/shop", session="old", items=[{"title": "PR 1"}, {"title": "PR 2"}], ttl_hours=48
     )
-    clock.now += ORPHANED_SECONDS + 1
+    clock.now += ABANDONED_SECONDS + 1
     store.ask(next(task.id for task in store.inbox() if task.title == "PR 2"), "Which PR?")
     await agent("get_human_task", task_id=group)
 
@@ -254,10 +372,10 @@ async def test_new_session_takes_the_whole_orphaned_group(
 async def test_request_does_not_take_orphaned_tasks(
     store: Store, agent: Agent, clock: Clock
 ) -> None:
-    await agent.request(cwd="~/git/shop", session="old")
-    clock.now += ORPHANED_SECONDS + 1
+    await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    clock.now += ABANDONED_SECONDS + 1
 
-    await agent.request(cwd="~/git/shop", session="new", title="Another task")
+    await agent.request(cwd="~/git/shop", session="new", title="Another task", ttl_hours=48)
 
     assert {task.title: task.session for task in store.inbox()} == {
         TASK["title"]: "old",
@@ -698,6 +816,26 @@ async def test_store_upgrades_a_database_from_an_older_version(
     kept, released = store.task("old"), store.task(follow_up)
     assert kept and kept.result_text == "ok"
     assert released and released.status == "pending"
+
+
+async def test_upgrade_lets_a_new_session_take_over_a_task_an_hour_later(
+    tmp_path: Path, clock: Clock
+) -> None:
+    store = Store(tmp_path, human="ada", clock=clock, sleep=clock.sleep)
+    async with connect(HumanTools(store, Config())) as agent:
+        task_id = await agent.request(cwd="~/git/shop", session="old", ttl_hours=48)
+    with closing(sqlite3.connect(tmp_path / "human.db")) as older, older:
+        older.execute("DROP TABLE sessions")
+    clock.now += 2 * ABANDONED_SECONDS
+    upgraded = Store(tmp_path, human="ada", clock=clock, sleep=clock.sleep)
+
+    async with connect(HumanTools(upgraded, Config())) as agent:
+        before = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+        clock.now += ABANDONED_SECONDS + 1
+        after = await agent("list_human_capabilities", cwd="~/git/shop", session="new")
+
+    assert before["pending"] == []
+    assert [task["id"] for task in after["pending"]] == [task_id]
 
 
 def test_upgrade_does_not_alert_tasks_already_open(tmp_path: Path, clock: Clock) -> None:
