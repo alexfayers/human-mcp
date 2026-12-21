@@ -19,9 +19,11 @@ Needs [Docker](https://docs.docker.com/get-started/get-docker/) and [uv](https:/
 
 2. Connect to it, and paste the token when asked:
 
+   <!-- x-release-please-start-version -->
    ```sh
-   uvx human-mcp@0.3.0 connect http://127.0.0.1:8765 # x-release-please-version
+   uvx human-mcp@0.3.0 connect http://127.0.0.1:8765
    ```
+   <!-- x-release-please-end -->
 
 ### Without Docker
 
@@ -44,7 +46,9 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
    pi install git:github.com/alexfayers/human-mcp
    ```
 
-   Other agents: add an MCP server named `human` that runs `uvx human-mcp@0.3.0 stdio`. <!-- x-release-please-version -->
+   <!-- x-release-please-start-version -->
+   Other agents: add an MCP server named `human` that runs `uvx human-mcp@0.3.0 stdio`.
+   <!-- x-release-please-end -->
 
 2. Start your agent and open [http://127.0.0.1:8765/](http://127.0.0.1:8765/). With Docker, leave the username blank and use the token as the password.
 
@@ -101,20 +105,30 @@ See [config.py](packages/human-mcp/src/human_mcp/config.py) for every key.
 On the server:
 
 ```sh
-HUMAN_MCP_HOST=0.3.0.0 uvx human-mcp@0.2.0 remote # x-release-please-version
+export HUMAN_MCP_HOST=0.0.0.0
 ```
+
+<!-- x-release-please-start-version -->
+```sh
+uvx human-mcp@0.3.0 remote
+```
+<!-- x-release-please-end -->
 
 In another shell:
 
+<!-- x-release-please-start-version -->
 ```sh
-uvx human-mcp@0.3.0 token # x-release-please-version
+uvx human-mcp@0.3.0 token
 ```
+<!-- x-release-please-end -->
 
 On each agent's host:
 
+<!-- x-release-please-start-version -->
 ```sh
-uvx human-mcp@0.3.0 connect https://inbox.example.com # x-release-please-version
+uvx human-mcp@0.3.0 connect https://inbox.example.com
 ```
+<!-- x-release-please-end -->
 
 Or connect Claude Code without the plugin:
 
