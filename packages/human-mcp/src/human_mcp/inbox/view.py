@@ -1,5 +1,6 @@
 import re
 from functools import partial
+from importlib.metadata import version
 from typing import Any
 
 from jinja2 import Environment, PackageLoader, select_autoescape
@@ -121,6 +122,7 @@ templates.filters |= {
     "outcome": outcome,
     "segmented": segmented,
 }
+templates.globals["VERSION"] = version("human-mcp")
 templates.globals["FIELD_PREFIX"] = FIELD_PREFIX
 templates.globals["DECLINE_BUTTONS"] = DECLINE_BUTTONS
 
