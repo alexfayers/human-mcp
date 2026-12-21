@@ -1,7 +1,9 @@
 import re
 import sqlite3
+import threading
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,9 +11,9 @@ from conftest import INBOX_URL, TASK, Agent, Clock, connect, notified
 from mcp.types import TextContent
 from sqlalchemy import event
 
-from human_mcp.cli import command_notifier
+from human_mcp.cli import command_notifier, notify_all, webhook_notifier
 from human_mcp.config import Config
-from human_mcp.models import MAX_TTL_HOURS, Capability, DeclineKind
+from human_mcp.models import MAX_TTL_HOURS, Alert, Capability, DeclineKind
 from human_mcp.report import DECLINED, NEXT_STEP
 from human_mcp.store.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools, create_server
@@ -361,6 +363,79 @@ async def test_notify_command_is_read_from_the_config_for_each_task(store: Store
             notify(alert)
 
     assert commands == [["notify-send", "Read the error rate"]]
+
+
+def ok(calls: list[tuple[str, dict[str, Any]]], url: str, kwargs: dict[str, Any]) -> Any:
+    calls.append((url, kwargs["json"]))
+    return SimpleNamespace(is_error=False, status_code=200)
+
+
+async def test_webhook_notifier_logs_the_status_but_not_the_url(
+    store: Store, capsys: pytest.CaptureFixture[str]
+) -> None:
+    secret = "https://hooks.example.com/secret"
+    notify = webhook_notifier(
+        lambda: Config.model_validate({"notify_webhook": secret}),
+        post=lambda url, **kwargs: SimpleNamespace(is_error=True, status_code=503),
+    )
+
+    async with connect(HumanTools(store, Config())) as agent:
+        await agent.request()
+        alert = store.take_alert(0)
+        assert alert
+        notify(alert)
+
+    err = capsys.readouterr().err
+    assert "503" in err
+    assert secret not in err
+
+
+async def test_webhook_notifier_posts_the_filled_body(store: Store) -> None:
+    config = Config.model_validate(
+        {
+            "notify_webhook": "https://hooks.example.com/x",
+            "notify_webhook_body": {"text": "{title}", "extra": {"links": ["{url}"], "n": 1}},
+        }
+    )
+    calls: list[tuple[str, dict[str, Any]]] = []
+    notify = webhook_notifier(lambda: config, post=lambda url, **kwargs: ok(calls, url, kwargs))
+
+    async with connect(HumanTools(store, Config())) as agent:
+        await agent.request()
+        alert = store.take_alert(0)
+        assert alert
+        notify(alert)
+
+    assert calls == [
+        (
+            "https://hooks.example.com/x",
+            {
+                "text": "Read the error rate",
+                "extra": {"links": [config.task_url(alert.task_id)], "n": 1},
+            },
+        )
+    ]
+
+
+async def test_notify_all_runs_the_rest_when_one_notifier_fails(store: Store) -> None:
+    done = threading.Event()
+    titles: list[str] = []
+
+    def broken(alert: Alert) -> None:
+        raise OSError("down")
+
+    def working(alert: Alert) -> None:
+        titles.append(alert.title)
+        done.set()
+
+    async with connect(HumanTools(store, Config())) as agent:
+        await agent.request()
+        alert = store.take_alert(0)
+        assert alert
+        notify_all(broken, working)(alert)
+
+    assert done.wait(5)
+    assert titles == ["Read the error rate"]
 
 
 async def test_receipt_links_to_the_public_url(store: Store) -> None:

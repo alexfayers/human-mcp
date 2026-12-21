@@ -1,4 +1,5 @@
 import getpass
+import json
 import os
 import secrets
 import shlex
@@ -6,7 +7,7 @@ import sys
 import tempfile
 import tomllib
 from pathlib import Path
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 from urllib.parse import urlsplit
 
 import tomli_w
@@ -28,6 +29,7 @@ ANY_ADDRESS = ["0.0.0.0", ""]
 LOOPBACK_V6 = "::1"
 LOOPBACK_HOSTS = [*LOCAL_HOSTS, LOOPBACK_V6]
 LIST_KEYS = ["notify_command"]
+JSON_KEYS = ["notify_webhook_body"]
 TOKEN_FILE = "token"
 AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
 MAX_AGENT_WAIT_SECONDS = 60
@@ -60,6 +62,8 @@ class Config(BaseModel):
     public_url: HttpUrl | None = None
     server_url: HttpUrl | None = None
     notify_command: list[str] | None = None
+    notify_webhook: HttpUrl | None = None
+    notify_webhook_body: dict[str, Any] = {"title": "{title}", "url": "{url}"}
     notify_batch_seconds: float = 60
     default_ttl_hours: float = 24
     wait_seconds: float = 45
@@ -129,6 +133,11 @@ def load_config(
     for key in Config.model_fields:
         if value := os.environ.get(f"{ENV_PREFIX}{key.upper()}"):
             settings[key] = shlex.split(value) if key in LIST_KEYS else value
+            if key in JSON_KEYS:
+                try:
+                    settings[key] = json.loads(value)
+                except json.JSONDecodeError as error:
+                    raise ConfigError(f"{ENV_PREFIX}{key.upper()}: {error}") from error
     if (read_saved_token or create_token) and not settings.get("token"):
         data_dir = Path(settings.get("data_dir", data_path()))
         if token := saved_token(data_dir.expanduser(), create_token):

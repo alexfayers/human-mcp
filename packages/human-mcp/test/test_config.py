@@ -7,7 +7,7 @@ import pytest
 import tomli_w
 from pydantic import SecretStr, ValidationError
 
-from human_mcp.config import Config, load_config, save_settings
+from human_mcp.config import Config, ConfigError, load_config, save_settings
 
 TOKEN = "s3cret"
 
@@ -18,6 +18,23 @@ def test_environment_tells_the_server_an_add_on_wakes_the_agent(
     monkeypatch.setenv("HUMAN_MCP_WAKES", "1")
 
     assert load_config(tmp_path / "missing.toml").wakes is True
+
+
+def test_environment_sets_the_webhook_body_from_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HUMAN_MCP_NOTIFY_WEBHOOK_BODY", '{"a": {"b": "{title}"}}')
+
+    assert load_config(tmp_path / "missing.toml").notify_webhook_body == {"a": {"b": "{title}"}}
+
+
+def test_malformed_webhook_body_json_is_a_config_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HUMAN_MCP_NOTIFY_WEBHOOK_BODY", "{nope")
+
+    with pytest.raises(ConfigError, match="NOTIFY_WEBHOOK_BODY"):
+        load_config(tmp_path / "missing.toml")
 
 
 def test_environment_sets_the_config_in_a_container(
