@@ -136,6 +136,10 @@ def healthy(config: Config) -> bool:
         return False
 
 
+SERVER_TOOL_PREFIX = "mcp__plugin_human-mcp_human__"
+PI_TOOL_PREFIX = "mcp__human__"
+
+
 def handed_task_id(value: object) -> str | None:
     if isinstance(value, str):
         try:
@@ -198,6 +202,8 @@ def watch_task(
     ended: Ended,
     pause: Pause = lambda: time.sleep(RETRY_SECONDS),
 ) -> str | None:
+    if not str(hook.get("tool_name", "")).startswith((SERVER_TOOL_PREFIX, PI_TOOL_PREFIX)):
+        return None
     task_id = handed_task_id(hook.get("tool_response"))
     if task_id is None:
         return None
@@ -340,7 +346,7 @@ class StampHook(BaseModel):
 
 
 def stamped(hook: StampHook) -> dict[str, Any] | None:
-    if hook.tool_name.rpartition("__")[2] not in STAMPED_TOOLS:
+    if hook.tool_name not in (SERVER_TOOL_PREFIX + tool for tool in STAMPED_TOOLS):
         return None
     return {
         "hookSpecificOutput": {
