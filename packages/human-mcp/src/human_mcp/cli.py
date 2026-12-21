@@ -151,11 +151,19 @@ def handed_task_id(value: object) -> str | None:
     return None
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        raise HTTPError(req.full_url, code, f"refused a redirect to {newurl}", headers, fp)
+
+
 def fetch_json(url: str, token: str | None = None) -> Any:
     request = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {token}"} if token else {}
     )
-    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
         return json.load(response)
 
 
