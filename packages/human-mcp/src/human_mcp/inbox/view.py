@@ -10,6 +10,7 @@ from human_mcp.models import FENCED, Answer, DeclineKind, InboxTask, Task, comme
 MASK = "[masked]"
 FIELD_PREFIX = "field:"
 DECLINE_BUTTONS: list[tuple[DeclineKind, str, str]] = [
+    ("agent_can", "Do it yourself", "The agent can do this, or should decide it."),
     ("not_now", "Not now", "Skip it. The agent won't ask again."),
     ("cannot", "Can't do this", "You can't do this kind of task."),
 ]

@@ -56,7 +56,6 @@
       <div class="secrets" id="secrets-{{ task.id }}"></div>
       <div class="row">
         <button class="primary" name="action" value="done">Done</button>
-        <button class="quiet" name="action" value="dont_care" title="The agent decides itself.">I don't care</button>
         <button type="button" class="quiet ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask for what's missing, or for changes"{% endif %}>Need more info</button>
         <div class="end">
           {% for kind, label, title in DECLINE_BUTTONS %}

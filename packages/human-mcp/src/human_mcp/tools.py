@@ -75,6 +75,7 @@ class HumanTools:
     ) -> Capabilities:
         """List what the human can and can't do, and your open tasks.
 
+        Do the kinds of task in agent_can yourself. Don't ask the human for them.
         Pass your working directory as cwd. Reuse a capability that fits. Check pending
         before you ask again. A pending task marked orphaned was left by a session that
         ended: read it with get_human_task, or cancel it with cancel_human_task.
@@ -222,6 +223,14 @@ class HumanTools:
         self._store.cancel(task_id)
         return self.get_human_task(task_id)
 
+    def confirm_human_agent_can(self, task_id: str) -> Capabilities:
+        """Save that you do this kind of task yourself, after the human sent a task back
+        with "Do it yourself" and you did it. Pass the task id. Don't call it if it failed.
+        """
+        if not self._store.confirm_agent_can(task_id):
+            raise ToolError("That task was not sent back with Do it yourself.")
+        return self._store.capabilities()
+
     def _result(self, task: Task) -> CallToolResult:
         self._inbox()
         self._store.mark_read(task.id)
@@ -248,6 +257,8 @@ def checked_capability(
     capability = capabilities.saved(name)
     if capability in capabilities.cannot:
         rejected(f"The human cannot do {name!r}.", capabilities)
+    if capability in capabilities.agent_can:
+        rejected(f"The human says you do {name!r} yourself.", capabilities)
     return capability
 
 
@@ -310,6 +321,7 @@ def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:
         tools.reply_to_human,
         tools.revise_human_task,
         tools.cancel_human_task,
+        tools.confirm_human_agent_can,
     ):
         server.add_tool(tool, description=describe(tool))
     return server

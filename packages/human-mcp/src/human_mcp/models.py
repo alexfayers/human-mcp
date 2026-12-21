@@ -16,7 +16,7 @@ WithHuman = Literal["waiting", "pending"]
 OpenStatus = Literal[WithHuman, "needs_info"]
 Status = Literal[OpenStatus, "done", "declined", "cancelled", "expired"]
 Urgency = Literal["blocking", "whenever"]
-DeclineKind = Literal["cannot", "not_now"]
+DeclineKind = Literal["cannot", "not_now", "agent_can"]
 Author = Literal["human", "agent"]
 PrDoneWhen = Literal["ready", "reviewed"]
 PrUrl = Annotated[str, StringConstraints(pattern=r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$")]
@@ -207,7 +207,8 @@ CAPABILITY_LIST = TypeAdapter(list[Capability])
 
 def list_token(capabilities: dict[str, Any]) -> str:
     listed = CAPABILITY_LIST.dump_json(
-        capabilities["cannot"], include={"__all__": {"id", "summary"}}
+        [*capabilities["cannot"], *capabilities["agent_can"]],
+        include={"__all__": {"id", "summary"}},
     )
     return hashlib.sha256(listed).hexdigest()[:16]
 
@@ -223,12 +224,15 @@ class Capabilities(Model):
     human: str
     can: list[Capability]
     cannot: list[Capability]
+    agent_can: list[Capability]
     token: str = Field(default_factory=list_token)
     pending: list[Pending] = []
 
     def saved(self, name: str) -> Capability | None:
         key = capability_id(name)
-        return next((each for each in self.can + self.cannot if each.id == key), None)
+        return next(
+            (each for each in self.can + self.cannot + self.agent_can if each.id == key), None
+        )
 
 
 class TaskRequest(Model):

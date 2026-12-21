@@ -24,7 +24,7 @@
 </section>
 <section class="panel" id="capabilities">
   <header><h2>Capabilities</h2></header>
-  {% for heading, saved, lists_required in [("You can", capabilities.can, true), ("You can't", capabilities.cannot, false)] %}
+  {% for heading, saved, lists_required in [("You can", capabilities.can, true), ("You can't", capabilities.cannot, false), ("Agent does it", capabilities.agent_can, false)] %}
   <h3>{{ heading }}</h3>
   {% call(capability) items_list(saved) %}
       <span>{{ capability.summary }}</span>
@@ -37,7 +37,7 @@
   {% endfor %}
   <form class="add-capability" hx-post="/capabilities" hx-target="#inbox">
     <input type="text" name="summary" placeholder="Add one" required>
-    <select name="can"><option value="yes">I can</option><option value="no">I can't</option></select>
+    <select name="can"><option value="yes">I can</option><option value="no">I can't</option><option value="agent">Agent does it</option></select>
     <button class="quiet">Add</button>
   </form>
 </section>

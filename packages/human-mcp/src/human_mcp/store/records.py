@@ -43,6 +43,7 @@ class CapabilityRecord(Record):
     summary: Mapped[str]
     can: Mapped[bool]
     created_at: Mapped[float]
+    agent_can: Mapped[bool] = mapped_column(default=False)
     notes: Mapped[str] = mapped_column(default="")
     required: Mapped[list[str]] = mapped_column(JSON, default=list)
 

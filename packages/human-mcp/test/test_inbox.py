@@ -192,6 +192,25 @@ async def test_only_done_and_cannot_save_a_capability(client: TestClient, agent:
     assert [c["summary"] for c in capabilities["cannot"]] == ["Read dashboards for shop"]
 
 
+async def test_human_can_tell_the_agent_to_do_it_itself(client: TestClient, agent: Agent) -> None:
+    task_id = await agent.request()
+    page = client.get("/").text
+    assert "Do it yourself" in page
+    assert "I don't care" not in page
+
+    assert reply(client, task_id, "agent_can", text="Check the logs") == 200
+
+    result = await agent("wait_for_human", task_id=task_id)
+    assert (result["status"], result["decline_kind"]) == ("declined", "agent_can")
+    assert result["result_text"] == "Check the logs"
+    assert (await agent("list_human_capabilities"))["can"] == []
+    assert (await agent("list_human_capabilities"))["cannot"] == []
+
+
+async def test_the_old_i_dont_care_action_is_gone(client: TestClient, agent: Agent) -> None:
+    assert reply(client, await agent.request(), "dont_care") == 400
+
+
 async def test_cannot_needs_a_second_click_and_ask_opens_a_dialog(
     client: TestClient, agent: Agent
 ) -> None:
@@ -200,6 +219,7 @@ async def test_cannot_needs_a_second_click_and_ask_opens_a_dialog(
     page = client.get("/").text
 
     assert "data-confirm=" in page
+    assert "I don't care" not in page
     assert "<dialog" in page
     assert 'name="question"' in page
 
@@ -771,3 +791,22 @@ async def test_the_store_looks_only_in_the_folders_of_tasks_with_files(
         ["files", answered, answered],
         ["graph.png", "graph.png"],
     )
+
+
+async def test_human_lists_and_edits_what_the_agent_does_itself(
+    client: TestClient, agent: Agent
+) -> None:
+    client.post("/capabilities", data={"summary": "Read the build logs", "can": "agent"})
+
+    page = client.get("/").text
+    assert "Agent does it" in page
+    assert 'value="agent"' in page
+    capabilities = await agent("list_human_capabilities")
+    assert [each["id"] for each in capabilities["agent_can"]] == ["read-the-build-logs"]
+    assert (capabilities["can"], capabilities["cannot"]) == ([], [])
+
+    client.post("/capabilities", data={"summary": "Read the build logs", "can": "yes"})
+
+    capabilities = await agent("list_human_capabilities")
+    assert capabilities["agent_can"] == []
+    assert [each["id"] for each in capabilities["can"]] == ["read-the-build-logs"]

@@ -14,13 +14,14 @@ Use request_human only for something you can't do yourself: a command or query y
 
 | Tool | Does |
 | --- | --- |
-| `list_human_capabilities` | Lists what you can and can't do, your notes and required items for each, and open tasks. It also takes over orphaned tasks in the same `cwd`. |
+| `list_human_capabilities` | Lists what the human can and can't do, what you do yourself (`agent_can`), your notes and required items for each, and open tasks. It also takes over orphaned tasks in the same `cwd`. |
 | `request_human` | Files a task. With a `pr` URL, the task closes by itself once you review the PR or mark it ready. |
 | `get_human_task` | Reads a task. |
 | `wait_for_human` | Waits for you to answer. |
 | `reply_to_human` | Answers your question on a task. |
 | `revise_human_task` | Changes a task you sent back. |
 | `cancel_human_task` | Withdraws a task. |
+| `confirm_human_agent_can` | Saves a kind of task as one you do yourself, after the human sent it back with "Do it yourself" and you did it. |
 
 A task can ask for typed answers with `fields`, hold several similar tasks with `items`, and wait for an earlier task with `after`.
 
