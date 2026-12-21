@@ -8,7 +8,7 @@
             "type": "command",
             "command": "uvx",
             "args": [
-              "human-mcp@0.2.0",
+              "human-mcp@0.3.0",
               "stamp"
             ],
             "timeout": 10
@@ -24,7 +24,7 @@
             "type": "command",
             "command": "uvx",
             "args": [
-              "human-mcp@0.2.0",
+              "human-mcp@0.3.0",
               "watch"
             ],
             "asyncRewake": true,
