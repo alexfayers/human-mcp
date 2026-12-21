@@ -251,3 +251,10 @@ def test_config_refuses_a_plain_http_webhook_beyond_loopback(url: str) -> None:
 @pytest.mark.parametrize("url", ["http://localhost:9/x", "https://hooks.example.com/x"])
 def test_config_accepts_https_and_loopback_webhooks(url: str) -> None:
     assert Config.model_validate({"notify_webhook": url}).notify_webhook is not None
+
+
+def test_saving_settings_creates_a_private_config_dir_and_file(tmp_path: Path) -> None:
+    path = tmp_path / "new" / "config.toml"
+    save_settings({"token": TOKEN}, path)
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    assert path.stat().st_mode & 0o777 == 0o600
