@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/alexfayers/human-mcp/compare/v0.2.0...v0.3.0) (2026-12-21)
+
+
+### Features
+
+* pin uvx invocations to the released human-mcp version ([4d98289](https://github.com/alexfayers/human-mcp/commit/4d98289c618475edf7133464cab980f01faebc69))
+
 ## [0.2.0](https://github.com/alexfayers/human-mcp/compare/v0.1.0...v0.2.0) (2026-12-21)
 
 

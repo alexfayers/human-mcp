@@ -4,7 +4,7 @@ An MCP server that lets agents ask you to do things, like run a query or review 
 
 ## Install
 
-Install [uv](https://docs.astral.sh/uv/) and put it on PATH. The plugin and the extension run `uvx human-mcp@0.2.0`. <!-- x-release-please-version -->
+Install [uv](https://docs.astral.sh/uv/) and put it on PATH. The plugin and the extension run `uvx human-mcp@0.3.0`. <!-- x-release-please-version -->
 
 Then add the plugin for your agent.
 
@@ -16,7 +16,7 @@ Then add the plugin for your agent.
   ```
 
 - pi: `pi install git:github.com/alexfayers/human-mcp`
-- Other agents: add an MCP server named `human` that runs `uvx human-mcp@0.2.0 stdio`. <!-- x-release-please-version -->
+- Other agents: add an MCP server named `human` that runs `uvx human-mcp@0.3.0 stdio`. <!-- x-release-please-version -->
 
 ## Quick start
 
@@ -51,7 +51,7 @@ Under "Capabilities", add notes and required items for each capability.
 
 ## Remote use
 
-Run each `remote`, `token` and `connect` command below as `uvx human-mcp@0.2.0 <command>`. <!-- x-release-please-version -->
+Run each `remote`, `token` and `connect` command below as `uvx human-mcp@0.3.0 <command>`. <!-- x-release-please-version -->
 
 Use `remote` for agents on other hosts.
 
@@ -81,7 +81,7 @@ HUMAN_MCP_PUBLIC_URL=https://inbox.example.com
 ```sh
 docker compose up -d
 docker compose exec human-mcp human-mcp token
-uvx human-mcp@0.2.0 connect http://127.0.0.1:8765 # x-release-please-version
+uvx human-mcp@0.3.0 connect http://127.0.0.1:8765 # x-release-please-version
 ```
 
 In the browser, leave the username blank and use the token as the password.
