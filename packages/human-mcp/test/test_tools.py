@@ -14,13 +14,25 @@ from test_groups import file_reviews
 
 from human_mcp.cli import command_notifier, notify_all, webhook_notifier
 from human_mcp.config import Config
-from human_mcp.models import MAX_TTL_HOURS, Alert, Capability, DeclineKind
+from human_mcp.models import MAX_TTL_HOURS, Alert, Capability, DeclineKind, TaskRequest
 from human_mcp.report import DECLINED, NEXT_STEP
+from human_mcp.store.owners import NoTask
 from human_mcp.store.store import ORPHANED_SECONDS, Store
 from human_mcp.tools import HumanTools, create_server
 from human_mcp.version import VERSION
 
 pytestmark = pytest.mark.anyio
+
+
+def task_request(**options: Any) -> TaskRequest:
+    defaults: dict[str, Any] = {
+        "why": None,
+        "urgency": "blocking",
+        "agent": None,
+        "cwd": None,
+        "fields": [],
+    }
+    return TaskRequest.model_validate(TASK | defaults | options)
 
 
 async def test_new_human_has_no_capabilities(agent: Agent) -> None:
@@ -62,6 +74,129 @@ async def test_list_shows_a_session_only_its_own_open_tasks(agent: Agent) -> Non
     everyone = await agent("list_human_capabilities", cwd="~/git/shop")
     assert pending(own) == [mine]
     assert pending(everyone) == [mine, theirs]
+
+
+TASK_TOOLS = [
+    ("get_human_task", {}),
+    ("wait_for_human", {}),
+    ("reply_to_human", {"text": "PR 1"}),
+    ("revise_human_task", {"text": "PR 1"}),
+    ("cancel_human_task", {}),
+]
+
+
+@pytest.mark.parametrize(("tool", "arguments"), TASK_TOOLS)
+async def test_session_cannot_use_another_sessions_task(
+    store: Store, agent: Agent, tool: str, arguments: dict[str, str]
+) -> None:
+    task_id = await agent.request(session="session-a")
+    store.ask(task_id, "Which PR?")
+
+    error = await agent.refused(tool, task_id=task_id, session="session-b", **arguments)
+
+    assert f"No task {task_id!r}" in error
+    [task] = store.inbox()
+    assert (task.status, len(task.messages)) == ("needs_info", 1)
+    await agent(tool, task_id=task_id, session="session-a", **arguments)
+
+
+async def test_session_cannot_read_another_sessions_group(agent: Agent) -> None:
+    group = await agent.request(session="session-a", items=[{"title": "PR 1"}, {"title": "PR 2"}])
+
+    assert f"No task {group!r}" in await agent.refused(
+        "get_human_task", task_id=group, session="session-b"
+    )
+
+
+async def test_session_cannot_follow_another_sessions_task(agent: Agent) -> None:
+    theirs = await agent.request(session="session-a")
+
+    token = (await agent("list_human_capabilities", session="session-b"))["token"]
+
+    error = await agent.refused(
+        "request_human", **TASK, token=token, after=theirs, session="session-b"
+    )
+
+    assert f"No task {theirs!r}" in error
+
+
+async def test_store_refuses_to_change_another_sessions_task(store: Store, agent: Agent) -> None:
+    task_id = await agent.request(session="session-a")
+    store.ask(task_id, "Which PR?")
+
+    assert not store.reply(task_id, "PR 1", owner="session-b")
+    assert not store.cancel(task_id, owner="session-b")
+    [task] = store.inbox()
+    assert (task.status, len(task.messages)) == ("needs_info", 1)
+    assert store.task(task_id, owner="session-b") is None
+    with pytest.raises(NoTask):
+        store.request(task_request(after=task_id, session="session-b"), ttl_hours=1)
+    assert len(store.inbox()) == 1
+
+
+@pytest.mark.parametrize("items", [None, [{"title": "PR 1"}, {"title": "PR 2"}]])
+async def test_request_holds_the_write_lock_while_it_checks_the_earlier_task(
+    tmp_path: Path, store: Store, agent: Agent, monkeypatch: pytest.MonkeyPatch, items: Any
+) -> None:
+    def follows(session: Any, request: TaskRequest) -> None:
+        with (
+            closing(sqlite3.connect(tmp_path / "human.db", timeout=0)) as other,
+            pytest.raises(sqlite3.OperationalError, match="locked"),
+        ):
+            other.execute("BEGIN IMMEDIATE")
+        checked.append(request.after)
+
+    checked: list[str | None] = []
+    first = await agent.request(session="session-a")
+    monkeypatch.setattr("human_mcp.store.store.follows", follows)
+
+    await agent.request(after=first, session="session-a", items=items)
+
+    assert checked == [first]
+
+
+async def test_reading_a_task_another_session_just_took_leaves_it_unread(
+    tmp_path: Path, store: Store, agent: Agent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def task_then_taken(task_id: str, owner: str | None = None) -> Any:
+        task = load(task_id, owner)
+        with closing(sqlite3.connect(tmp_path / "human.db")) as other, other:
+            other.execute("UPDATE tasks SET session = 'session-b'")
+        return task
+
+    task_id = await agent.request(session="session-a")
+    store.complete(task_id, "Done")
+    load = store.task
+    monkeypatch.setattr(store, "task", task_then_taken)
+
+    await agent("get_human_task", task_id=task_id, session="session-a")
+
+    assert store.unread(task_id)
+
+
+async def test_wait_stops_once_another_session_takes_the_task(tmp_path: Path, clock: Clock) -> None:
+    async def taken_over(_: float) -> None:
+        clock.now += ORPHANED_SECONDS + 1
+        store.claim_orphans("~/git/shop", "session-b", None)
+
+    store = Store(tmp_path, human="ada", clock=clock, sleep=taken_over)
+    task_id = store.request(task_request(cwd="~/git/shop", session="session-a"), ttl_hours=1)
+
+    assert await store.wait_until_needs_agent(task_id, 60 * 60, owner="session-a") is None
+    assert await store.wait_until_needs_agent(task_id, 0, owner="session-a") is None
+
+
+@pytest.mark.parametrize(("tool", "arguments"), TASK_TOOLS)
+async def test_task_tools_work_when_either_side_has_no_session(
+    store: Store, agent: Agent, tool: str, arguments: dict[str, str]
+) -> None:
+    unbound = await agent.request()
+    bound = await agent.request(session="session-a")
+    for task_id in (unbound, bound):
+        store.ask(task_id, "Which PR?")
+
+    await agent(tool, task_id=unbound, session="session-b", **arguments)
+    await agent(tool, task_id=bound, **arguments)
 
 
 async def test_new_session_takes_over_an_orphaned_task(
@@ -182,6 +317,17 @@ async def test_agent_cannot_confirm_a_task_the_human_did_not_send_back(
     for task_id in (done, skipped, "unknown"):
         assert await agent.refused("confirm_human_agent_can", task_id=task_id)
     assert (await agent("list_human_capabilities"))["agent_can"] == []
+
+
+async def test_session_cannot_confirm_another_sessions_task(store: Store, agent: Agent) -> None:
+    task_id = await agent.request(session="session-a")
+    store.decline(task_id, "agent_can", "Check the logs")
+
+    error = await agent.refused("confirm_human_agent_can", task_id=task_id, session="session-b")
+
+    assert f"No task {task_id!r}" in error
+    assert (await agent("list_human_capabilities"))["agent_can"] == []
+    await agent("confirm_human_agent_can", task_id=task_id, session="session-a")
 
 
 async def test_confirming_ignores_a_task_of_another_human(

@@ -7,7 +7,7 @@ from typing import Any, Literal, NamedTuple
 
 import anyio
 from pydantic import TypeAdapter
-from sqlalchemy import ColumnElement, case, func, or_, select, update
+from sqlalchemy import ColumnElement, case, func, or_, select, text, update
 
 from human_mcp.models import (
     Alert,
@@ -28,6 +28,7 @@ from human_mcp.models import (
 from human_mcp.store.capabilities import CapabilityStore
 from human_mcp.store.files import Attachments, Upload, save_uploads
 from human_mcp.store.migrate import open_database
+from human_mcp.store.owners import follows, owned_by, owns
 from human_mcp.store.records import (
     GROUP_RANK,
     WITH_DETAILS,
@@ -104,13 +105,14 @@ class Store(CapabilityStore):
         if task:
             self.save_capability(task.capability, can=task.status == "done")
 
-    def confirm_agent_can(self, task_id: str) -> bool:
+    def confirm_agent_can(self, task_id: str, owner: str | None = None) -> bool:
         with self._sessions.begin() as session:
             task = session.scalar(
                 select(TaskRecord).where(
                     TaskRecord.id == task_id,
                     TaskRecord.human == self.human,
                     TaskRecord.decline_kind == "agent_can",
+                    owned_by(task_id, owner),
                 )
             )
         if task:
@@ -120,6 +122,8 @@ class Store(CapabilityStore):
     def request(self, request: TaskRequest, ttl_hours: float) -> str:
         task = self._record(request, ttl_hours)
         with self._sessions.begin() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            follows(session, request)
             session.add(task)
         return task.id
 
@@ -129,6 +133,8 @@ class Store(CapabilityStore):
         tasks = [self._record(request, ttl_hours) for request in requests]
         group_id = secrets.token_urlsafe(16)
         with self._sessions.begin() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            follows(session, requests[0])
             session.add(GroupRecord(id=group_id, title=title, as_answered=as_answered, tasks=tasks))
         return group_id, [task.id for task in tasks]
 
@@ -220,9 +226,11 @@ class Store(CapabilityStore):
     def close_by_pr(self, task_id: str, status: Literal["done", "cancelled"], text: str) -> bool:
         return self._close(task_id, status, f"Closed by itself: {text}")
 
-    def task(self, task_id: str) -> Task | None:
+    def task(self, task_id: str, owner: str | None = None) -> Task | None:
         with self._sessions.begin() as session:
             settle(session, self._clock())
+            if not owns(session, task_id, owner):
+                return None
             return load_task(session, task_id, Attachments(self._files))
 
     def form(self, task_id: str) -> tuple[list[FormField], str]:
@@ -232,8 +240,9 @@ class Store(CapabilityStore):
             ).first()
         return ([], "") if row is None else (FORM.validate_python(row.fields), row.needed)
 
-    def mark_read(self, task_id: str) -> None:
-        self._update(task_or_member(task_id), agent_read_at=self._clock(), settling=False)
+    def mark_read(self, task_id: str, owner: str | None = None) -> None:
+        mine = task_or_member(task_id) & owned_by(task_id, owner)
+        self._update(mine, agent_read_at=self._clock(), settling=False)
 
     def unread(self, task_id: str) -> bool:
         with self._sessions.begin() as session:
@@ -241,17 +250,23 @@ class Store(CapabilityStore):
             return any(task.unread for task in tasks)
 
     async def wait_until_needs_agent(
-        self, task_id: str, seconds: float, progress: WaitProgress | None = None
+        self,
+        task_id: str,
+        seconds: float,
+        progress: WaitProgress | None = None,
+        owner: str | None = None,
     ) -> Task | None:
         start = tick = self._clock()
-        self._update(task_or_member(task_id), last_waited_at=start, settling=False)
-        while (task := self.task(task_id)) and not task.needs_agent:
+        mine = task_or_member(task_id) & owned_by(task_id, owner)
+        if not self._update(mine, last_waited_at=start, settling=False):
+            return None
+        while (task := self.task(task_id, owner)) and not task.needs_agent:
             now = self._clock()
             if now >= start + seconds:
                 break
             if now >= tick + PROGRESS_SECONDS:
                 tick = now
-                self._update(task_or_member(task_id), last_waited_at=now, settling=False)
+                self._update(mine, last_waited_at=now, settling=False)
                 if progress:
                     await progress(now - start)
             await self._sleep(
@@ -278,15 +293,27 @@ class Store(CapabilityStore):
     def decline(self, task_id: str, kind: DeclineKind, reason: str) -> bool:
         return self._close(task_id, "declined", reason, kind)
 
-    def cancel(self, task_id: str) -> bool:
-        return self._close(task_id, "cancelled", None, read=True)
+    def cancel(self, task_id: str, owner: str | None = None) -> bool:
+        return self._close(task_id, "cancelled", None, read=True, owner=owner)
 
     def ask(self, task_id: str, question: str) -> bool:
         return self._talk(task_id, "human", question, before="pending", after="needs_info")
 
-    def reply(self, task_id: str, answer: str, changes: TaskChanges | None = None) -> bool:
+    def reply(
+        self,
+        task_id: str,
+        answer: str,
+        changes: TaskChanges | None = None,
+        owner: str | None = None,
+    ) -> bool:
         return self._talk(
-            task_id, "agent", answer, before="needs_info", after="pending", changes=changes
+            task_id,
+            "agent",
+            answer,
+            before="needs_info",
+            after="pending",
+            changes=changes,
+            owner=owner,
         )
 
     def _talk(
@@ -298,12 +325,17 @@ class Store(CapabilityStore):
         before: Status,
         after: Status,
         changes: TaskChanges | None = None,
+        owner: str | None = None,
     ) -> bool:
         now = self._clock()
         with self._sessions.begin() as session:
             settle(session, self._clock())
             task = session.scalar(
-                select(TaskRecord).where(TaskRecord.id == task_id, TaskRecord.status == before)
+                select(TaskRecord).where(
+                    TaskRecord.id == task_id,
+                    TaskRecord.status == before,
+                    owned_by(task_id, owner),
+                )
             )
             if task:
                 if changes:
@@ -356,10 +388,11 @@ class Store(CapabilityStore):
         answers: dict[str, Answer] | None = None,
         *,
         read: bool = False,
+        owner: str | None = None,
     ) -> bool:
         now = self._clock()
         return self._update(
-            task_or_member(task_id) & TaskRecord.open,
+            task_or_member(task_id) & TaskRecord.open & owned_by(task_id, owner),
             status=status,
             result_text=result_text,
             decline_kind=decline_kind,
