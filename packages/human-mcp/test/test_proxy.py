@@ -63,7 +63,7 @@ def test_stdio_with_a_server_url_proxies_instead_of_starting_the_inbox(
 ) -> None:
     proxied: list[Config] = []
     monkeypatch.setattr(proxy, "run_proxy", proxied.append)
-    config = Config.model_validate({"server_url": "http://box.example.com", "data_dir": tmp_path})
+    config = Config.model_validate({"server_url": "https://box.example.com", "data_dir": tmp_path})
     stdio(config)
     assert proxied == [config]
 
