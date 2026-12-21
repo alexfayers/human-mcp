@@ -2,6 +2,8 @@
 
 An MCP server that lets agents ask you to do things, like run a query or review a PR. You answer in a web inbox.
 
+![Inbox](docs/images/inbox.png)
+
 ## Quick start
 
 ### With Docker
@@ -60,6 +62,8 @@ Answer each task with Done, Need more info, Do it yourself, Not now or Can't do 
 - Can't do this asks you to click twice. Agents then stop asking for that kind of task.
 - Do it yourself tells the agent to do the task itself. If it works, the agent saves that kind of task as "Agent does it" and stops asking.
 - Done saves that kind of task as one you can do. Not now saves nothing.
+
+![Task](docs/images/task.png)
 
 Under "Capabilities", add notes and required items for each capability.
 
