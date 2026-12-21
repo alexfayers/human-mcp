@@ -1,19 +1,23 @@
 {
 	"name": "human-mcp-pi",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Connects pi to human-mcp",
 	"license": "MIT",
 	"repository": {
 		"type": "git",
 		"url": "git+https://github.com/alexfayers/human-mcp.git"
 	},
-	"keywords": ["pi-package"],
+	"keywords": [
+		"pi-package"
+	],
 	"type": "module",
 	"scripts": {
 		"test": "node --test"
 	},
 	"pi": {
-		"extensions": ["./packages/pi-extension/index.ts"]
+		"extensions": [
+			"./packages/pi-extension/index.ts"
+		]
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*"
