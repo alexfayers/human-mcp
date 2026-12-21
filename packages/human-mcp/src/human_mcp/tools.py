@@ -193,7 +193,7 @@ class HumanTools:
 
         Don't repeat the steps. Returns the group if the task is in one.
         """
-        return self._reply(task_id, text)
+        return self._reply("reply_to_human", task_id, text)
 
     def revise_human_task(
         self,
@@ -210,12 +210,16 @@ class HumanTools:
         the task is in one.
         """
         changes = TaskChanges(title=title, steps=steps, needed=needed, fields=fields)
-        return self._reply(task_id, text, changes)
+        return self._reply("revise_human_task", task_id, text, changes)
 
-    def _reply(self, task_id: str, text: str, changes: TaskChanges | None = None) -> CallToolResult:
+    def _reply(
+        self, tool: str, task_id: str, text: str, changes: TaskChanges | None = None
+    ) -> CallToolResult:
         task = found(task_id, self._store.task(task_id))
         if not self._store.reply(task_id, text, changes):
-            raise ToolError(f"Task {task_id!r} has no question to answer.")
+            raise ToolError(
+                f"Task {task_id!r} has no question to answer, so {tool} can't change it."
+            )
         return self.get_human_task(task.group_id or task_id)
 
     def cancel_human_task(self, task_id: str) -> TaskResult:

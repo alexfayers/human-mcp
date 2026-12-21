@@ -303,8 +303,8 @@ async def test_task_card_shows_what_its_capability_requires(
     await agent.request(capability="Read logs")
 
     page = client.get("/").text
-    assert page.count("Should include:") == 1
-    assert "Should include: the script · the account" in page
+    assert page.count("Required items:") == 1
+    assert "Required items: the script · the account" in page
 
 
 async def test_human_and_agent_talk_before_the_task_is_done(
@@ -320,7 +320,7 @@ async def test_human_and_agent_talk_before_the_task_is_done(
     assert asked["status"] == "needs_info"
     assert '<li class="human">Which region?</li><li class="agent">Ireland</li>' in page
     assert "The agent answered" in page
-    assert "Need more info" in page
+    assert "Ask for more info" in page
     assert '<a href="#capabilities">Capabilities</a>' in page
     assert "Send to agent" not in page
 
@@ -355,8 +355,8 @@ async def test_inbox_shows_when_the_agent_has_read_the_question(
 
     await agent("get_human_task", task_id=task_id)
 
-    assert "Waiting for the agent to read your question" in unread
-    assert "The agent has read your question" in client.get("/").text
+    assert "The agent must read your question" in unread
+    assert "The agent has your question and will answer" in client.get("/").text
 
 
 async def test_agent_sees_an_attached_screenshot(client: TestClient, agent: Agent) -> None:
@@ -689,13 +689,13 @@ async def test_inbox_keeps_tasks_no_agent_is_waiting_on(
     client: TestClient, agent: Agent, clock: Clock
 ) -> None:
     task_id = await agent.request()
-    assert "No agent is waiting" not in client.get("/").text
+    assert "The agent is gone" not in client.get("/").text
     clock.now += ORPHANED_SECONDS + 1
 
     page = client.get("/").text
 
     assert f'<article class="task" id="{task_id}"' in page
-    assert "No agent is waiting" in page
+    assert "The agent is gone" in page
 
 
 async def test_inbox_knows_no_agent_waits_on_an_abandoned_task(
@@ -798,7 +798,7 @@ async def test_human_lists_and_edits_what_the_agent_does_itself(
     client.post("/capabilities", data={"summary": "Read the build logs", "can": "agent"})
 
     page = client.get("/").text
-    assert "Agent does it" in page
+    assert "Do it yourself" in page
     assert 'value="agent"' in page
     capabilities = await agent("list_human_capabilities")
     assert [each["id"] for each in capabilities["agent_can"]] == ["read-the-build-logs"]

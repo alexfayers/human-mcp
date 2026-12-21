@@ -49,7 +49,7 @@ async def test_wake_hands_over_the_humans_question(
 
     assert "Which region?" in task
     assert "reply_to_human" in next_step
-    assert "The agent has read your question" in client.get("/").text
+    assert "The agent has your question and will answer" in client.get("/").text
 
 
 async def test_wake_lists_every_task_in_a_group(

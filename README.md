@@ -56,16 +56,19 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ## Use the inbox
 
-Answer each task with Done, Need more info, Do it yourself, Not now or Can't do this.
+Answer each task with Done, Ask for more info, Do it yourself, Not now or Can't do this.
 
-- Need more info opens a box for your question.
+- Ask for more info opens a box for your question. The agent answers or changes the task.
 - Can't do this asks you to click twice. Agents then stop asking for that kind of task.
-- Do it yourself tells the agent to do the task itself. If it works, the agent saves that kind of task as "Agent does it" and stops asking.
-- Done saves that kind of task as one you can do. Not now saves nothing.
+- Do it yourself tells the agent to do the task itself. If it works, the agent saves that kind of task under "Do it yourself" and stops asking.
+- Not now skips the task. The agent doesn't file it again unless you ask.
+- Done saves that kind of task under "I can do this".
+- Each task shows who acts next, such as "The agent is waiting for you".
+- Recent lists answered tasks with the button you used.
 
 ![Task](docs/images/task.png)
 
-Under "Capabilities", add notes and required items for each capability.
+Under "Capabilities", add notes for agents on each kind of task. Add required items, which agents must include, to the ones under "I can do this". Use "Add one" to save a kind of task yourself.
 
 ## Notifications
 

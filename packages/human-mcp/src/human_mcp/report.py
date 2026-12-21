@@ -14,7 +14,7 @@ FILES_INLINE = "get_human_task returns the attached files inline."
 NEXT_STEP: dict[Status, str] = {
     "needs_info": "Answer the human's question with reply_to_human,"
     " or change the task with revise_human_task.",
-    "pending": "Call get_human_task to hear as the rest are answered.",
+    "pending": "Call get_human_task to hear when the rest are answered.",
 }
 
 

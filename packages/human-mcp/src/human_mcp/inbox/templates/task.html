@@ -33,7 +33,7 @@
       </div>
       {% endif %}
       {% if task.needed %}<p class="needed">{{ task.needed | linked }}</p>{% endif %}
-      {% if task.capability_required %}<p class="required">Should include: {{ task.capability_required | join(" · ") }}</p>{% endif %}
+      {% if task.capability_required %}<p class="required">Required items: {{ task.capability_required | join(" · ") }}</p>{% endif %}
       {% if task.messages %}
       <ul class="messages">
         {% for message in task.messages %}<li class="{{ message.author }}">{{ message.text | linked }}</li>{% endfor %}
@@ -56,7 +56,7 @@
       <div class="secrets" id="secrets-{{ task.id }}"></div>
       <div class="row">
         <button class="primary" name="action" value="done">Done</button>
-        <button type="button" class="quiet ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask for what's missing, or for changes"{% endif %}>Need more info</button>
+        <button type="button" class="quiet ask" {% if task.status == "needs_info" %}title="The agent must answer your question" disabled{% else %}title="Ask the agent for what's missing, or for changes"{% endif %}>Ask for more info</button>
         <div class="end">
           {% for kind, label, title in DECLINE_BUTTONS %}
           <button class="quiet" name="action" value="{{ kind }}" title="{{ title | safe }}"{% if kind == "cannot" %} data-confirm="Sure? Stop asking"{% endif %}>{{ label | safe }}</button>
@@ -69,7 +69,7 @@
       <p class="error" role="alert"></p>
     </div>
     <dialog class="question">
-      <label class="field"><span>What do you need to know?</span><textarea name="question"></textarea></label>
+      <label class="field"><span>What do you want to ask the agent?</span><textarea name="question"></textarea></label>
       <div class="row">
         <button class="primary" name="action" value="ask">Send</button>
         <button type="button" class="quiet cancel">Cancel</button>
