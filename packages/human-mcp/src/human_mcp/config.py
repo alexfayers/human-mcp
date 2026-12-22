@@ -79,6 +79,7 @@ class Config(BaseModel):
     attachment_inline_max_bytes: int = 1024 * 1024
     max_upload_bytes: int = 25 * 1024 * 1024
     wakes: bool = False
+    dev: bool = False
 
     @model_validator(mode="after")
     def listens_only_locally_without_a_token(self) -> Self:

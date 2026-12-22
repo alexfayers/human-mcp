@@ -1,0 +1,27 @@
+name: human-mcp-dev
+
+services:
+  human-mcp:
+    image: human-mcp-dev
+    pull_policy: build
+    ports: !override
+      - "127.0.0.1:${HUMAN_MCP_DEV_PORT:-8767}:8765"
+    environment:
+      PYTHONPATH: /app/src
+      HUMAN_MCP_DEV: "1"
+      HUMAN_MCP_PUBLIC_URL: http://127.0.0.1:${HUMAN_MCP_DEV_PORT:-8767}
+    volumes:
+      - ./packages/human-mcp/src:/app/src:ro
+      - dev-data:/data
+    develop:
+      watch:
+        # Static files and templates are read again on each request.
+        - action: restart
+          path: ./packages/human-mcp/src/human_mcp
+          ignore:
+            - inbox/static/
+            - inbox/templates/
+            - "**/__pycache__/"
+
+volumes:
+  dev-data:

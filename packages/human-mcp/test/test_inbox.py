@@ -54,6 +54,14 @@ async def test_inbox_page_versions_its_static_links(client: TestClient) -> None:
     assert f"/static/inbox.js?v={v}" in text
 
 
+async def test_dev_mode_makes_the_browser_check_static_files_again(store: Store) -> None:
+    client = TestClient(create_app(store, dev=True), base_url="http://127.0.0.1")
+
+    response = client.get("/static/inbox.css")
+
+    assert response.headers["cache-control"] == "no-cache"
+
+
 async def test_inbox_policy_allows_only_its_own_scripts_and_styles(client: TestClient) -> None:
     headers = client.get("/").headers
 
