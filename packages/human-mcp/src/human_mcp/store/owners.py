@@ -44,7 +44,7 @@ def touch(db: Session, session: str, now: float) -> None:
     )
 
 
-def orphans(human: str, cwd: str | None, session: str, now: float) -> Select[str]:
+def orphans(cwd: str | None, session: str, now: float) -> Select[str]:
     cutoff = now - ABANDONED_SECONDS
     gone = select(SessionRecord.id).where(SessionRecord.last_seen_at < cutoff)
     waited = select(TaskRecord.session).where(
@@ -54,7 +54,6 @@ def orphans(human: str, cwd: str | None, session: str, now: float) -> Select[str
         func.coalesce(TaskRecord.last_waited_at, TaskRecord.created_at) < now - ORPHANED_SECONDS
     )
     return select(func.coalesce(TaskRecord.group_id, TaskRecord.id)).where(
-        TaskRecord.human == human,
         TaskRecord.cwd == cwd,
         TaskRecord.open,
         TaskRecord.session.is_distinct_from(session),

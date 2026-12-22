@@ -448,14 +448,16 @@ async def test_session_cannot_confirm_another_sessions_task(store: Store, agent:
     await agent("confirm_human_agent_can", task_id=task_id, session="session-a")
 
 
-async def test_confirming_ignores_a_task_of_another_human(
+async def test_a_new_human_name_keeps_the_data_saved_under_the_old_one(
     store: Store, agent: Agent, tmp_path: Path, clock: Clock
 ) -> None:
+    store.save_capability("Check the logs", can=True)
     task_id = await agent.request()
-    store.decline(task_id, "agent_can", "")
 
-    assert not Store(tmp_path, human="bob", clock=clock).confirm_agent_can(task_id)
-    assert store.capabilities().agent_can == []
+    renamed = Store(tmp_path, human="bob", clock=clock).capabilities()
+
+    assert [each.summary for each in renamed.can] == ["Check the logs"]
+    assert [each.id for each in renamed.pending] == [task_id]
 
 
 @pytest.mark.parametrize("token", [None, "stale"])

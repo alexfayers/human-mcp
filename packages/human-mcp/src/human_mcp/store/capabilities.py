@@ -51,7 +51,6 @@ class CapabilityStore:
             capabilities = session.scalars(
                 select(CapabilityRecord)
                 .where(
-                    CapabilityRecord.human == self.human,
                     CapabilityRecord.can == can,
                     CapabilityRecord.agent_can == agent_can,
                 )
