@@ -522,6 +522,20 @@ async def test_capability_name_without_a_letter_or_digit_is_rejected(agent: Agen
     assert "capability" in error
 
 
+async def test_new_capability_named_with_a_slug_is_rejected(agent: Agent) -> None:
+    error = await agent.refused(
+        "request_human", **TASK | {"capability": "refresh-login", "token": await agent.token()}
+    )
+    assert "plain words" in error
+
+
+async def test_new_capability_in_plain_words_is_accepted(store: Store, agent: Agent) -> None:
+    await agent.request(capability="Refresh the sign-in")
+
+    [task] = store.inbox()
+    assert task.capability == "Refresh the sign-in"
+
+
 @pytest.mark.parametrize(
     "form",
     [

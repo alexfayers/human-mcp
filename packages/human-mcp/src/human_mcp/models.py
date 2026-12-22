@@ -82,6 +82,10 @@ def usable_name(name: str) -> str:
     return name
 
 
+def is_slug(name: str) -> bool:
+    return not any(character.isspace() for character in name) and ("-" in name or "_" in name)
+
+
 def distinct[T](values: list[T]) -> list[T]:
     if len(set(values)) < len(values):
         raise ValueError("must all be different")
@@ -106,6 +110,7 @@ CapabilityName = Annotated[
     Field(
         description="The kind of work and its scope, never one instance:"
         ' "Review PRs in owner/repo", not "Review PR 3".'
+        " Use plain words, not a slug."
     ),
 ]
 Steps = Annotated[
