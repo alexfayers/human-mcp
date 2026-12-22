@@ -843,3 +843,27 @@ async def test_human_lists_and_edits_what_the_agent_does_itself(
     capabilities = await agent("list_human_capabilities")
     assert capabilities["agent_can"] == []
     assert [each["id"] for each in capabilities["can"]] == ["read-the-build-logs"]
+
+
+async def test_inbox_lists_tasks_in_the_order_they_were_filed(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    clock.now = 10
+    late = await agent.request(title="Late")
+    clock.now = 5
+    early = await agent.request(title="Early")
+    other = await agent.request(title="Other")
+
+    assert [task.id for task in store.inbox()] == [early, other, late]
+
+
+async def test_inbox_ages_a_task_by_the_time_since_it_was_filed(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    clock.now = 100
+    await agent.request()
+    clock.now += 30
+
+    [task] = store.inbox()
+
+    assert task.age_seconds == 30

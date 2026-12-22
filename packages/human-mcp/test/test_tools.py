@@ -10,6 +10,7 @@ import pytest
 from conftest import INBOX_URL, TASK, Agent, Clock, connect, notified
 from mcp.types import TextContent
 from sqlalchemy import event
+from test_groups import file_reviews
 
 from human_mcp.cli import command_notifier, notify_all, webhook_notifier
 from human_mcp.config import Config
@@ -679,3 +680,88 @@ async def test_store_renames_outcomes_an_older_version_wrote(tmp_path: Path, clo
 
 def test_server_reports_the_package_version(tools: HumanTools) -> None:
     assert create_server(tools)._lowlevel_server.version == VERSION
+
+
+async def test_wait_tells_the_progress_callback_how_long_it_has_waited(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    clock.now = 1000
+    waited: list[float] = []
+
+    async def report(seconds: float) -> None:
+        waited.append(seconds)
+
+    task = await store.wait_until_needs_agent(task_id, 40, report)
+
+    assert task and task.status == "pending"
+    assert waited == [15, 30]
+    assert clock.now == 1040
+
+
+async def test_wait_without_a_progress_callback_still_waits(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+
+    task = await store.wait_until_needs_agent(task_id, 20)
+
+    assert task and task.status == "pending"
+    assert clock.now == 20
+
+
+async def test_wait_marks_the_task_as_watched_from_when_it_starts(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    clock.now += ORPHANED_SECONDS + 1
+    [abandoned] = store.inbox()
+
+    await store.wait_until_needs_agent(task_id, 1)
+
+    [watched] = store.inbox()
+    assert not abandoned.agent_waiting and watched.agent_waiting
+
+
+async def test_a_long_wait_keeps_marking_the_task_as_watched(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+
+    await store.wait_until_needs_agent(task_id, ORPHANED_SECONDS + 100)
+    clock.now += ORPHANED_SECONDS - 20
+
+    [task] = store.inbox()
+    assert task.agent_waiting
+
+
+async def test_request_defaults_to_a_blocking_task_that_is_not_watching_a_pr(
+    store: Store, agent: Agent
+) -> None:
+    await agent.request()
+
+    [task] = store.inbox()
+
+    assert task.urgency == "blocking"
+    assert task.pr is None and task.pr_done_when is None
+
+
+async def test_request_with_a_pr_is_done_once_it_is_reviewed_by_default(
+    store: Store, agent: Agent
+) -> None:
+    task_id = await agent.request(pr="https://github.com/example/shop/pull/1")
+
+    [watched] = store.watched_prs()
+
+    assert (watched.task_id, watched.done_when) == (task_id, "reviewed")
+
+
+async def test_request_for_a_group_answers_it_all_at_once_by_default(
+    store: Store, agent: Agent, clock: Clock
+) -> None:
+    group_id, (first, _, _) = await file_reviews(agent)
+    clock.now += 1
+
+    store.complete(first, "Approved")
+
+    assert not (await agent("get_human_task", task_id=group_id))["needs_agent"]

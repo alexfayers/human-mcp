@@ -176,7 +176,7 @@ async def test_an_odd_github_reply_shows_as_the_problem(store: Store, agent: Age
 
     await watcher.check()
 
-    assert watcher.problem
+    assert watcher.problem == "Can't check GitHub: KeyError('merged_at')"
 
 
 async def test_human_answer_wins_over_a_later_pr_change(
@@ -211,7 +211,10 @@ async def test_request_rejects_a_pr_that_is_not_a_pull_url(agent: Agent) -> None
         "request_human", **TASK, token=token, pr="https://example.com/ada/shop/pull/7"
     )
 
-    assert "pr" in error
+    assert (
+        "pr\n  String should match pattern '^https://github\\.com/[\\w.-]+/[\\w.-]+/pull/\\d+$'"
+        in error
+    )
 
 
 async def test_card_says_the_task_closes_by_itself(agent: Agent, client: TestClient) -> None:

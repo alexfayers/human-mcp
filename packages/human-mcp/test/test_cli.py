@@ -449,13 +449,22 @@ def test_only_remote_makes_a_token_when_none_is_set(
 
 @pytest.mark.parametrize("command", ["describe", "stamp"])
 def test_hook_commands_run_with_a_config_that_does_not_load(
-    container: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    container: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
 ) -> None:
     hook = {"tool_name": "other", "tool_input": {}, "session_id": "s"}
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
     monkeypatch.setattr(sys, "argv", ["human-mcp", command])
 
     main()
+
+    output = capsys.readouterr().out
+    if command == "describe":
+        assert json.loads(output) == add_on_details()
+    else:
+        assert output == ""
 
 
 def test_a_config_file_that_is_not_toml_ends_the_command_in_one_line(
