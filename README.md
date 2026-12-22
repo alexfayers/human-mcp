@@ -1,6 +1,6 @@
 # human-mcp
 
-An MCP server that lets agents ask you to do things they can't. You answer in a web inbox.
+Agents send you the stuff they can't do themselves, like running a query or reviewing a PR.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/inbox-dark.png">
