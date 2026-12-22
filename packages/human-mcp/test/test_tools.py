@@ -765,3 +765,16 @@ async def test_request_for_a_group_answers_it_all_at_once_by_default(
     store.complete(first, "Approved")
 
     assert not (await agent("get_human_task", task_id=group_id))["needs_agent"]
+
+
+def test_notify_command_gets_agent_text_that_cannot_act_as_a_flag_or_control_code() -> None:
+    commands: list[list[str]] = []
+    notify = command_notifier(
+        lambda: Config(notify_command=["notify-send", "{title}", "{url}"]), run=commands.append
+    )
+    notify(Alert(title="--urgency=critical\x1b[2J\nhi", task_id="t1"))
+    title = commands[0][1]
+    assert not title.startswith("-")
+    assert "\x1b" not in title
+    assert "\n" not in title
+    assert "hi" in title

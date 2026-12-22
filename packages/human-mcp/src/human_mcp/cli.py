@@ -83,6 +83,12 @@ def fill(value: Any, title: str, url: str) -> Any:
     return value
 
 
+def plain_text(text: str) -> str:
+    cleaned = "".join(" " if character.isspace() else character for character in text)
+    cleaned = "".join(character for character in cleaned if character.isprintable())
+    return f" {cleaned}" if cleaned.startswith("-") else cleaned
+
+
 def command_notifier(
     config: Callable[[], Config] = load_config, run: Callable[[list[str]], object] = run_detached
 ) -> Notify:
@@ -90,7 +96,7 @@ def command_notifier(
         settings = config()
         if command := settings.notify_command:
             url = settings.task_url(alert.task_id)
-            run(fill(command, alert.title, url))
+            run(fill(command, plain_text(alert.title), url))
 
     return notify
 
