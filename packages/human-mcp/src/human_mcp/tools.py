@@ -28,6 +28,7 @@ from human_mcp.models import (
     Title,
     TtlHours,
     Urgency,
+    is_slug,
 )
 from human_mcp.report import notes
 from human_mcp.store.owners import NoTask
@@ -290,6 +291,8 @@ def checked_capability(
         rejected(f"The human cannot do {name!r}.", capabilities)
     if capability in capabilities.agent_can:
         rejected(f"The human says you do {name!r} yourself.", capabilities)
+    if capability is None and is_slug(name):
+        rejected(f"Name {name!r} in plain words, like 'Refresh the login'.", capabilities)
     return capability
 
 
