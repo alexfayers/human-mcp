@@ -1,3 +1,4 @@
+import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from typing import Any
@@ -17,6 +18,12 @@ from mcp.types import (
 
 from human_mcp.config import Config
 from human_mcp.tools import instructions
+from human_mcp.version import API_VERSION, SUPPORTED_API_VERSIONS, VERSION, VERSION_PATH
+
+UPDATE_HINT = (
+    "Update the server (docker compose pull && docker compose up -d)"
+    " or update the human-mcp plugin so both match."
+)
 
 
 class Remote:
@@ -103,6 +110,41 @@ async def remote_client(config: Config) -> AsyncIterator[Remote]:
             await remote.close()
 
 
+async def check_server_version(config: Config) -> str | None:
+    """Return a warning to print, or None. Raise SystemExit if the API is unsupported."""
+    headers = {"Authorization": f"Bearer {config.token_value}"} if config.token_value else None
+    async with httpx2.AsyncClient(headers=headers, timeout=httpx2.Timeout(10.0)) as http:
+        try:
+            response = await http.get(f"{config.client_url}{VERSION_PATH}")
+        except httpx2.HTTPError as error:
+            return (
+                f"human-mcp {VERSION} could not reach {config.client_url}: {error!r}. Continuing."
+            )
+    prefix = f"human-mcp {VERSION} could not read the server version at {config.client_url}"
+    if response.status_code == 404:
+        return f"{prefix}. The server may be older. Continuing."
+    if response.status_code == 401:
+        return f"{prefix}: the token was rejected. Run human-mcp connect to set it. Continuing."
+    if response.status_code != 200:
+        return f"{prefix}: the server answered {response.status_code}. Continuing."
+    try:
+        info = response.json()
+    except ValueError:
+        info = None
+    if not isinstance(info, dict) or not isinstance(info.get("api_version"), int):
+        return f"{prefix}: the answer was not version info. Continuing."
+    server_api, server_version = info["api_version"], info.get("version")
+    if server_api not in SUPPORTED_API_VERSIONS:
+        raise SystemExit(
+            f"human-mcp {VERSION} (API {API_VERSION}) cannot talk to the server at"
+            f" {config.client_url}: it runs {server_version} (API {server_api})."
+            f" {UPDATE_HINT}"
+        )
+    if server_version != VERSION:
+        return f"human-mcp {VERSION} is talking to a server on {server_version}. {UPDATE_HINT}"
+    return None
+
+
 def proxy_server(remote: Remote, wakes: bool) -> Server:
     async def list_tools(
         _: ServerRequestContext, params: PaginatedRequestParams | None
@@ -122,6 +164,8 @@ def proxy_server(remote: Remote, wakes: bool) -> Server:
 
 def run_proxy(config: Config) -> None:
     async def serve() -> None:
+        if warning := await check_server_version(config):
+            print(warning, file=sys.stderr)
         async with remote_client(config) as remote, stdio.stdio_server() as (read, write):
             server = proxy_server(remote, config.wakes)
             await server.run(read, write, server.create_initialization_options())

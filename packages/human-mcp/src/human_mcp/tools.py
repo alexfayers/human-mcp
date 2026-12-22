@@ -31,6 +31,7 @@ from human_mcp.models import (
 )
 from human_mcp.report import notes
 from human_mcp.store.store import Store
+from human_mcp.version import VERSION
 
 TOKEN_AND_CWD = "Call list_human_capabilities with your cwd and pass its token to request_human."
 WHEN_TO_USE = (
@@ -316,7 +317,7 @@ def watching(pr: str | None, done_when: PrDoneWhen) -> dict[str, Any]:
 
 
 def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:
-    server = MCPServer("human", instructions=instructions(wakes))
+    server = MCPServer("human", version=VERSION, instructions=instructions(wakes))
     for tool in (
         tools.list_human_capabilities,
         tools.request_human,

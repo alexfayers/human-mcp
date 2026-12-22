@@ -38,6 +38,7 @@ from human_mcp.models import (
 from human_mcp.report import wake
 from human_mcp.store.files import Upload
 from human_mcp.store.store import Store
+from human_mcp.version import API_VERSION, VERSION, VERSION_PATH
 
 UPDATE_SECONDS = 1
 PING_SECONDS = 15
@@ -244,6 +245,9 @@ def create_app(
     async def forget(request: Request) -> None:
         store.remove_capability(request.path_params["capability_id"])
 
+    async def server_version(request: Request) -> Response:
+        return JSONResponse({"version": VERSION, "api_version": API_VERSION})
+
     async def agent_task(request: Request) -> Response:
         task = await store.wait_until_needs_agent(
             request.path_params["task_id"], wait_seconds(request)
@@ -285,6 +289,7 @@ def create_app(
             Route("/capabilities", write(add_capability), methods=["POST"]),
             Route("/capabilities/{capability_id}", write(forget), methods=["DELETE"]),
             Route("/capabilities/{capability_id}", write(edit_capability), methods=["POST"]),
+            Route(VERSION_PATH, server_version),
             Route(AGENT_TASK_PATH, agent_task),
             Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
             *(mcp.routes if mcp else []),

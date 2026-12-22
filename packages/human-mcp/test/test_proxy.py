@@ -16,8 +16,9 @@ from mcp.client.streamable_http import streamable_http_client
 from human_mcp import proxy
 from human_mcp.cli import inbox_server, remote_app, stdio
 from human_mcp.config import HOST, Config
-from human_mcp.proxy import proxy_server, remote_client
+from human_mcp.proxy import check_server_version, proxy_server, remote_client
 from human_mcp.tools import instructions
+from human_mcp.version import API_VERSION, VERSION
 
 pytestmark = pytest.mark.anyio
 
@@ -167,3 +168,63 @@ async def test_concurrent_calls_share_one_client_across_a_reconnect(
                 group.start_soon(call)
         assert results == ["a"] * 3
     assert len(opens) == 2
+
+
+async def test_relay_is_quiet_when_the_server_matches(server_url: str) -> None:
+    config = Config.model_validate({"server_url": server_url, "token": TOKEN})
+
+    assert await check_server_version(config) is None
+
+
+async def test_relay_warns_once_when_only_the_package_versions_differ(
+    server_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("human_mcp.proxy.VERSION", "0.0.1")
+    config = Config.model_validate({"server_url": server_url, "token": TOKEN})
+
+    warning = await check_server_version(config)
+
+    assert warning
+    assert "0.0.1" in warning
+    assert VERSION in warning
+    assert "docker compose pull" in warning
+
+
+async def test_relay_refuses_a_server_with_an_unsupported_api_version(
+    server_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("human_mcp.proxy.SUPPORTED_API_VERSIONS", range(2, 4))
+    config = Config.model_validate({"server_url": server_url, "token": TOKEN})
+
+    with pytest.raises(SystemExit) as refused:
+        await check_server_version(config)
+
+    message = str(refused.value)
+    assert f"API {API_VERSION}" in message
+    assert VERSION in message
+    assert "docker compose pull && docker compose up -d" in message
+
+
+async def test_relay_warns_and_continues_when_the_server_is_older(
+    server_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("human_mcp.proxy.VERSION_PATH", "/api/agent/no-such-route")
+    config = Config.model_validate({"server_url": server_url, "token": TOKEN})
+
+    warning = await check_server_version(config)
+
+    assert warning
+    assert "older" in warning
+
+
+async def test_relay_warns_about_the_token_when_the_server_rejects_it(
+    server_url: str,
+) -> None:
+    config = Config.model_validate({"server_url": server_url, "token": "wrong"})
+
+    warning = await check_server_version(config)
+
+    assert warning
+    assert "token" in warning
+    assert "human-mcp connect" in warning
+    assert "older" not in warning

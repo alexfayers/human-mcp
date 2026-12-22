@@ -30,6 +30,7 @@ from human_mcp.config import (
     save_settings,
 )
 from human_mcp.models import STAMPED_TOOLS, Alert
+from human_mcp.version import VERSION
 
 if TYPE_CHECKING:
     import uvicorn
@@ -167,6 +168,7 @@ def add_on_details() -> dict[str, object]:
     from human_mcp.tools import instructions
 
     return {
+        "version": VERSION,
         "instructions": instructions(wakes=True),
         "stamped_tools": list(STAMPED_TOOLS),
         "wake_exit_code": WAKE_EXIT_CODE,
