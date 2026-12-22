@@ -10,9 +10,19 @@ from human_mcp.models import FENCED, Answer, DeclineKind, InboxTask, Task, comme
 
 MASK = "[masked]"
 FIELD_PREFIX = "field:"
+DECLINE_LABELS: dict[DeclineKind, str] = {
+    "agent_can": "Do it yourself",
+    "not_now": "Not now",
+    "cannot": "Can't do this",
+}
 DECLINE_BUTTONS: list[tuple[DeclineKind, str, str]] = [
-    ("not_now", "Not now", "Skip it. The agent won't ask again."),
-    ("cannot", "Can't do this", "You can't do this kind of task."),
+    ("agent_can", DECLINE_LABELS["agent_can"], "The agent can do this, or should decide it."),
+    (
+        "not_now",
+        DECLINE_LABELS["not_now"],
+        "Skip it. The agent won't file it again unless you ask.",
+    ),
+    ("cannot", DECLINE_LABELS["cannot"], "You can't do this kind of task."),
 ]
 SEGMENTED_MAX_OPTIONS = 4
 SEGMENTED_MAX_LABEL = 16
@@ -72,14 +82,18 @@ def age(seconds: float) -> str:
 
 def state(task: InboxTask) -> Part:
     if task.status == "needs_info" and task.question_read:
-        return "The agent has read your question", True
+        return "The agent has your question and will answer", True
     if not task.agent_waiting:
-        return "No agent is waiting", False
+        return "The agent is gone. The task can wait for the next session", False
     if task.status == "needs_info":
-        return "Waiting for the agent to read your question", False
+        return "The agent must read your question", False
     if task.messages and task.messages[-1].author == "agent":
-        return "The agent answered", True
-    return ("The agent is waiting on this" if task.urgency == "blocking" else "No rush"), False
+        return "The agent answered. You act next", True
+    return (
+        "The agent is waiting for you"
+        if task.urgency == "blocking"
+        else "The agent can wait. You act when ready"
+    ), False
 
 
 def shown(value: Answer) -> str:
@@ -95,7 +109,9 @@ def answer(task: Task) -> str:
 
 
 def outcome(task: InboxTask) -> str:
-    status = (task.decline_kind or task.status).replace("_", " ")
+    status = (
+        DECLINE_LABELS[task.decline_kind] if task.decline_kind else task.status.replace("_", " ")
+    )
     return " · ".join(filter(None, [status, answer(task)]))
 
 
@@ -125,6 +141,7 @@ templates.filters |= {
 templates.globals["VERSION"] = version("human-mcp")
 templates.globals["FIELD_PREFIX"] = FIELD_PREFIX
 templates.globals["DECLINE_BUTTONS"] = DECLINE_BUTTONS
+templates.globals["DECLINE_LABELS"] = DECLINE_LABELS
 
 
 def render(template: str, **context: Any) -> str:

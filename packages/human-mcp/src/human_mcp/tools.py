@@ -75,6 +75,7 @@ class HumanTools:
     ) -> Capabilities:
         """List what the human can and can't do, and your open tasks.
 
+        Do the kinds of task in agent_can yourself. Don't ask the human for them.
         Pass your working directory as cwd. Reuse a capability that fits. Check pending
         before you ask again. A pending task marked orphaned was left by a session that
         ended: read it with get_human_task, or cancel it with cancel_human_task.
@@ -192,7 +193,7 @@ class HumanTools:
 
         Don't repeat the steps. Returns the group if the task is in one.
         """
-        return self._reply(task_id, text)
+        return self._reply("reply_to_human", task_id, text)
 
     def revise_human_task(
         self,
@@ -209,18 +210,30 @@ class HumanTools:
         the task is in one.
         """
         changes = TaskChanges(title=title, steps=steps, needed=needed, fields=fields)
-        return self._reply(task_id, text, changes)
+        return self._reply("revise_human_task", task_id, text, changes)
 
-    def _reply(self, task_id: str, text: str, changes: TaskChanges | None = None) -> CallToolResult:
+    def _reply(
+        self, tool: str, task_id: str, text: str, changes: TaskChanges | None = None
+    ) -> CallToolResult:
         task = found(task_id, self._store.task(task_id))
         if not self._store.reply(task_id, text, changes):
-            raise ToolError(f"Task {task_id!r} has no question to answer.")
+            raise ToolError(
+                f"Task {task_id!r} has no question to answer, so {tool} can't change it."
+            )
         return self.get_human_task(task.group_id or task_id)
 
     def cancel_human_task(self, task_id: str) -> TaskResult:
         """Withdraw a task, or the unfinished tasks in a group."""
         self._store.cancel(task_id)
         return self.get_human_task(task_id)
+
+    def confirm_human_agent_can(self, task_id: str) -> Capabilities:
+        """Save that you do this kind of task yourself, after the human sent a task back
+        with "Do it yourself" and you did it. Pass the task id. Don't call it if it failed.
+        """
+        if not self._store.confirm_agent_can(task_id):
+            raise ToolError("That task was not sent back with Do it yourself.")
+        return self._store.capabilities()
 
     def _result(self, task: Task) -> CallToolResult:
         self._inbox()
@@ -248,6 +261,8 @@ def checked_capability(
     capability = capabilities.saved(name)
     if capability in capabilities.cannot:
         rejected(f"The human cannot do {name!r}.", capabilities)
+    if capability in capabilities.agent_can:
+        rejected(f"The human says you do {name!r} yourself.", capabilities)
     return capability
 
 
@@ -310,6 +325,7 @@ def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:
         tools.reply_to_human,
         tools.revise_human_task,
         tools.cancel_human_task,
+        tools.confirm_human_agent_can,
     ):
         server.add_tool(tool, description=describe(tool))
     return server

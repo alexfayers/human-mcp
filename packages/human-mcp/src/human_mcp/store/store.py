@@ -90,22 +90,28 @@ class Store:
             human=self.human,
             can=self._capabilities(can=True),
             cannot=self._capabilities(can=False),
+            agent_can=self._capabilities(can=False, agent_can=True),
             pending=self._pending(cwd, session),
         )
 
-    def save_capability(self, summary: str, *, can: bool) -> None:
+    def save_capability(self, summary: str, *, can: bool, agent_can: bool = False) -> None:
         upsert = insert(CapabilityRecord).values(
             id=capability_id(summary),
             human=self.human,
             summary=summary,
             can=can,
+            agent_can=agent_can,
             created_at=self._clock(),
         )
         with self._sessions.begin() as session:
             session.execute(
                 upsert.on_conflict_do_update(
                     index_elements=[CapabilityRecord.id],
-                    set_={"summary": upsert.excluded.summary, "can": upsert.excluded.can},
+                    set_={
+                        "summary": upsert.excluded.summary,
+                        "can": upsert.excluded.can,
+                        "agent_can": upsert.excluded.agent_can,
+                    },
                 )
             )
 
@@ -131,6 +137,19 @@ class Store:
             )
         if task:
             self.save_capability(task.capability, can=task.status == "done")
+
+    def confirm_agent_can(self, task_id: str) -> bool:
+        with self._sessions.begin() as session:
+            task = session.scalar(
+                select(TaskRecord).where(
+                    TaskRecord.id == task_id,
+                    TaskRecord.human == self.human,
+                    TaskRecord.decline_kind == "agent_can",
+                )
+            )
+        if task:
+            self.save_capability(task.capability, can=False, agent_can=True)
+        return task is not None
 
     def request(self, request: TaskRequest, ttl_hours: float) -> str:
         task = self._record(request, ttl_hours)
@@ -340,11 +359,15 @@ class Store:
             expires_at=now + ttl_hours * SECONDS_PER_HOUR,
         )
 
-    def _capabilities(self, *, can: bool) -> list[Capability]:
+    def _capabilities(self, *, can: bool, agent_can: bool = False) -> list[Capability]:
         with self._sessions.begin() as session:
             capabilities = session.scalars(
                 select(CapabilityRecord)
-                .where(CapabilityRecord.human == self.human, CapabilityRecord.can == can)
+                .where(
+                    CapabilityRecord.human == self.human,
+                    CapabilityRecord.can == can,
+                    CapabilityRecord.agent_can == agent_can,
+                )
                 .order_by(CapabilityRecord.id)
             )
             return [Capability.model_validate(each, from_attributes=True) for each in capabilities]

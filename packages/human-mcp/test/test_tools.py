@@ -152,6 +152,46 @@ async def test_token_holds_while_only_what_the_human_can_do_changes(
     assert await agent("request_human", **TASK | {"token": token})
 
 
+async def test_agent_confirms_it_did_a_task_the_human_sent_back(store: Store, agent: Agent) -> None:
+    token = await agent.token()
+    task_id = await agent.request()
+    store.decline(task_id, "agent_can", "Check the logs")
+    assert (await agent("list_human_capabilities"))["agent_can"] == []
+
+    await agent("confirm_human_agent_can", task_id=task_id)
+
+    capabilities = await agent("list_human_capabilities")
+    assert [each["summary"] for each in capabilities["agent_can"]] == ["Read dashboards for shop"]
+    assert (capabilities["can"], capabilities["cannot"]) == ([], [])
+    assert capabilities["token"] != token
+    error = await agent.refused(
+        "request_human",
+        **TASK | {"capability": "read-dashboards-for-shop", "token": capabilities["token"]},
+    )
+    assert "yourself" in error
+
+
+async def test_agent_cannot_confirm_a_task_the_human_did_not_send_back(
+    store: Store, agent: Agent
+) -> None:
+    done, skipped = [await agent.request() for _ in range(2)]
+    store.decline(skipped, "not_now", "")
+
+    for task_id in (done, skipped, "unknown"):
+        assert await agent.refused("confirm_human_agent_can", task_id=task_id)
+    assert (await agent("list_human_capabilities"))["agent_can"] == []
+
+
+async def test_confirming_ignores_a_task_of_another_human(
+    store: Store, agent: Agent, tmp_path: Path, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    store.decline(task_id, "agent_can", "")
+
+    assert not Store(tmp_path, human="bob", clock=clock).confirm_agent_can(task_id)
+    assert store.capabilities().agent_can == []
+
+
 @pytest.mark.parametrize("token", [None, "stale"])
 async def test_request_needs_the_token_of_the_current_list(
     store: Store, agent: Agent, token: str | None
@@ -285,7 +325,7 @@ async def test_a_cancelled_task_is_never_seen_unread(
     assert ("cancelled", True) not in seen
 
 
-@pytest.mark.parametrize("kind", ["cannot", "not_now"])
+@pytest.mark.parametrize("kind", ["cannot", "not_now", "agent_can"])
 async def test_declined_task_tells_the_agent_not_to_ask_again(
     store: Store, agent: Agent, kind: DeclineKind
 ) -> None:

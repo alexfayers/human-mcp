@@ -7,12 +7,14 @@ DECLINED: dict[DeclineKind, str] = {
     " A new request from the user starts over.",
     "not_now": "The human skipped this task for now. Any reason is in result_text."
     " Don't file it again unless the user asks.",
+    "agent_can": "The human says you can do this yourself. Do it, and don't ask for this again."
+    " If it works, call confirm_human_agent_can with this task id. Any comment is in result_text.",
 }
 FILES_INLINE = "get_human_task returns the attached files inline."
 NEXT_STEP: dict[Status, str] = {
     "needs_info": "Answer the human's question with reply_to_human,"
     " or change the task with revise_human_task.",
-    "pending": "Call get_human_task to hear as the rest are answered.",
+    "pending": "Call get_human_task to hear when the rest are answered.",
 }
 
 

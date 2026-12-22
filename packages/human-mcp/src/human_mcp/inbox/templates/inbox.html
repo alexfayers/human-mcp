@@ -24,20 +24,20 @@
 </section>
 <section class="panel" id="capabilities">
   <header><h2>Capabilities</h2></header>
-  {% for heading, saved, lists_required in [("You can", capabilities.can, true), ("You can't", capabilities.cannot, false)] %}
+  {% for heading, saved, lists_required in [("I can do this", capabilities.can, true), (DECLINE_LABELS["cannot"], capabilities.cannot, false), (DECLINE_LABELS["agent_can"], capabilities.agent_can, false)] %}
   <h3>{{ heading }}</h3>
   {% call(capability) items_list(saved) %}
       <span>{{ capability.summary }}</span>
       <button class="quiet outcome" hx-delete="/capabilities/{{ capability.id }}" hx-target="#inbox">Remove</button>
       <input class="notes" type="text" name="notes" value="{{ capability.notes }}" placeholder="Notes for agents, like &quot;I can't paste&quot;" hx-post="/capabilities/{{ capability.id }}" hx-trigger="change" hx-target="#inbox">
       {% if lists_required %}
-      <textarea class="notes" name="required" rows="2" placeholder="What agents must include, one per line, like &quot;the script&quot;" hx-post="/capabilities/{{ capability.id }}" hx-trigger="change" hx-target="#inbox">{{ capability.required | join("\n") }}</textarea>
+      <textarea class="notes" name="required" rows="2" placeholder="Required items, one per line, like &quot;the script&quot;" hx-post="/capabilities/{{ capability.id }}" hx-trigger="change" hx-target="#inbox">{{ capability.required | join("\n") }}</textarea>
       {% endif %}
   {% endcall %}
   {% endfor %}
   <form class="add-capability" hx-post="/capabilities" hx-target="#inbox">
     <input type="text" name="summary" placeholder="Add one" required>
-    <select name="can"><option value="yes">I can</option><option value="no">I can't</option></select>
+    <select name="can"><option value="yes">I can do this</option><option value="no">{{ DECLINE_LABELS["cannot"] }}</option><option value="agent">{{ DECLINE_LABELS["agent_can"] }}</option></select>
     <button class="quiet">Add</button>
   </form>
 </section>

@@ -33,7 +33,7 @@
       </div>
       {% endif %}
       {% if task.needed %}<p class="needed">{{ task.needed | linked }}</p>{% endif %}
-      {% if task.capability_required %}<p class="required">Should include: {{ task.capability_required | join(" · ") }}</p>{% endif %}
+      {% if task.capability_required %}<p class="required">Required items: {{ task.capability_required | join(" · ") }}</p>{% endif %}
       {% if task.messages %}
       <ul class="messages">
         {% for message in task.messages %}<li class="{{ message.author }}">{{ message.text | linked }}</li>{% endfor %}
@@ -50,27 +50,30 @@
       {% set optional = task.fields or not task.needed %}
       <label class="field">
         {% if optional %}<span>Comments<small>optional</small></span>{% else %}<span>Your answer</span>{% endif %}
-        {{ comment_box("text", " required", optional) }}
+        {{ comment_box("text", "") }}
       </label>
       {% endif %}
       <div class="secrets" id="secrets-{{ task.id }}"></div>
       <div class="row">
         <button class="primary" name="action" value="done">Done</button>
-        <button class="quiet" name="action" value="dont_care" title="The agent decides itself.">I don't care</button>
-        <button class="quiet" name="action" value="ask" {% if task.status == "needs_info" %}title="Waiting for the agent to answer" disabled{% else %}title="Ask for what's missing, or for changes"{% endif %}>Need more info</button>
+        <button type="button" class="quiet ask" {% if task.status == "needs_info" %}title="The agent must answer your question" disabled{% else %}title="Ask the agent for what's missing, or for changes"{% endif %}>Ask for more info</button>
         <div class="end">
           {% for kind, label, title in DECLINE_BUTTONS %}
-          <button class="quiet" name="action" value="{{ kind }}" title="{{ title | safe }}">{{ label | safe }}</button>
+          <button class="quiet" name="action" value="{{ kind }}" title="{{ title | safe }}"{% if kind == "cannot" %} data-confirm="Sure? Stop asking"{% endif %}>{{ label | safe }}</button>
           {% endfor %}
         </div>
       </div>
       <div class="options">
         {{ attach("files", "Attach files", " required") }}
-        {% if not task.capability_saved %}
-        <label class="remember quiet"><input type="checkbox" name="remember" checked>Remember whether I can do "{{ task.capability }}" tasks</label>
-        {% endif %}
       </div>
       <p class="error" role="alert"></p>
     </div>
+    <dialog class="question">
+      <label class="field"><span>What do you want to ask the agent?</span><textarea name="question"></textarea></label>
+      <div class="row">
+        <button class="primary" name="action" value="ask">Send</button>
+        <button type="button" class="quiet cancel">Cancel</button>
+      </div>
+    </dialog>
   </form>
 </article>

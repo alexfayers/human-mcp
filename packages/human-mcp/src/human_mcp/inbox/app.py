@@ -43,7 +43,6 @@ UPDATE_SECONDS = 1
 PING_SECONDS = 15
 CAPABILITY_NAME = TypeAdapter(CapabilityName)
 REQUIRED_ITEMS = TypeAdapter(RequiredItems)
-NO_PREFERENCE = "The human has no preference. Decide yourself."
 
 Endpoint = Callable[[Request], Awaitable[Response]]
 Write = Callable[[Request], Awaitable[Response | None]]
@@ -52,9 +51,9 @@ Notify = Callable[[Alert], None]
 
 
 class Reply(BaseModel):
-    action: Literal["done", "dont_care", "ask"] | DeclineKind
+    action: Literal["done", "ask"] | DeclineKind
     text: str = ""
-    remember: bool = False
+    question: str = ""
     secrets: Literal["mask", "send"] | None = None
 
 
@@ -191,6 +190,8 @@ def create_app(
             reply = Reply.model_validate(dict(form))
         except ValidationError as error:
             raise HTTPException(400, "Unknown action.") from error
+        if reply.action == "ask":
+            reply.text = reply.question
         if reply.secrets is None and SECRETS.search(reply.text):
             warning = render("secrets.html", task_id=task_id, reply=reply)
             retarget = {"HX-Retarget": f"#secrets-{task_id}", "HX-Reswap": "innerHTML"}
@@ -199,15 +200,13 @@ def create_app(
         match reply.action:
             case "done":
                 closed = complete(task_id, form, text)
-            case "dont_care":
-                closed = store.complete(task_id, f"{NO_PREFERENCE} {text}".strip())
             case "ask":
                 closed = store.ask(task_id, written(text))
             case decline_kind:
                 closed = store.decline(task_id, decline_kind, text)
         if not closed:
             raise HTTPException(409, "This task is no longer open.")
-        if reply.remember:
+        if reply.action in ("done", "cannot"):
             store.remember(task_id)
         return None
 
@@ -226,7 +225,8 @@ def create_app(
             summary = CAPABILITY_NAME.validate_python(form.get("summary", ""))
         except ValidationError as error:
             raise HTTPException(400, "Describe what you can or can't do.") from error
-        store.save_capability(summary, can=form.get("can") == "yes")
+        can = form.get("can")
+        store.save_capability(summary, can=can == "yes", agent_can=can == "agent")
 
     async def edit_capability(request: Request) -> None:
         form = await request.form(max_files=MAX_FILES)
