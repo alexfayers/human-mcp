@@ -7,15 +7,13 @@ from typing import Any, Literal, NamedTuple
 
 import anyio
 from pydantic import TypeAdapter
-from sqlalchemy import ColumnElement, case, delete, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ColumnElement, case, func, or_, select, update
 
 from human_mcp.models import (
     Alert,
     Answer,
     Author,
     Capabilities,
-    Capability,
     DeclineKind,
     FormField,
     InboxTask,
@@ -27,6 +25,7 @@ from human_mcp.models import (
     TaskRequest,
     capability_id,
 )
+from human_mcp.store.capabilities import CapabilityStore
 from human_mcp.store.files import Attachments, Upload, save_uploads
 from human_mcp.store.migrate import open_database
 from human_mcp.store.records import (
@@ -58,7 +57,7 @@ class WatchedPr(NamedTuple):
     created_at: float
 
 
-class Store:
+class Store(CapabilityStore):
     def __init__(
         self,
         data_dir: Path,
@@ -93,39 +92,6 @@ class Store:
             agent_can=self._capabilities(can=False, agent_can=True),
             pending=self._pending(cwd, session),
         )
-
-    def save_capability(self, summary: str, *, can: bool, agent_can: bool = False) -> None:
-        upsert = insert(CapabilityRecord).values(
-            id=capability_id(summary),
-            human=self.human,
-            summary=summary,
-            can=can,
-            agent_can=agent_can,
-            created_at=self._clock(),
-        )
-        with self._sessions.begin() as session:
-            session.execute(
-                upsert.on_conflict_do_update(
-                    index_elements=[CapabilityRecord.id],
-                    set_={
-                        "summary": upsert.excluded.summary,
-                        "can": upsert.excluded.can,
-                        "agent_can": upsert.excluded.agent_can,
-                    },
-                )
-            )
-
-    def update_capability(self, capability_id: str, **changes: str | list[str]) -> None:
-        with self._sessions.begin() as session:
-            session.execute(
-                update(CapabilityRecord)
-                .where(CapabilityRecord.id == capability_id)
-                .values(**changes)
-            )
-
-    def remove_capability(self, capability_id: str) -> None:
-        with self._sessions.begin() as session:
-            session.execute(delete(CapabilityRecord).where(CapabilityRecord.id == capability_id))
 
     def remember(self, task_id: str) -> None:
         with self._sessions.begin() as session:
@@ -358,19 +324,6 @@ class Store:
             updated_at=now,
             expires_at=now + ttl_hours * SECONDS_PER_HOUR,
         )
-
-    def _capabilities(self, *, can: bool, agent_can: bool = False) -> list[Capability]:
-        with self._sessions.begin() as session:
-            capabilities = session.scalars(
-                select(CapabilityRecord)
-                .where(
-                    CapabilityRecord.human == self.human,
-                    CapabilityRecord.can == can,
-                    CapabilityRecord.agent_can == agent_can,
-                )
-                .order_by(CapabilityRecord.id)
-            )
-            return [Capability.model_validate(each, from_attributes=True) for each in capabilities]
 
     def _pending(self, cwd: str | None, session_id: str | None) -> list[Pending]:
         task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
