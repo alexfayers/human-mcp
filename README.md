@@ -1,6 +1,6 @@
 # human-mcp
 
-An MCP server that lets agents ask you to do things, like run a query or review a PR. You answer in a web inbox.
+An MCP server that lets agents ask you to do things they can't. You answer in a web inbox.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/inbox-dark.png">
@@ -62,7 +62,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 Answer each task with Done, Ask for more info, Do it yourself, Not now or Can't do this.
 
 - Ask for more info opens a box for your question. The agent answers or changes the task.
-- Can't do this asks you to click twice. Agents then stop asking for that kind of task.
+- Can't do this tells agents to stop asking for that kind of task.
 - Do it yourself tells the agent to do the task itself. If it works, the agent saves that kind of task under "Do it yourself" and stops asking.
 - Not now skips the task. The agent doesn't file it again unless you ask.
 - Done saves that kind of task under "I can do this".
@@ -79,13 +79,6 @@ Ask for more info opens a box for your question:
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ask-dark.png">
   <img src="docs/images/ask-light.png" alt="The box that opens when you choose Ask for more info, with a field for your question to the agent and Send and Cancel buttons" width="680">
-</picture>
-
-Can't do this asks you to click twice:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cannot-dark.png">
-  <img src="docs/images/cannot-light.png" alt="The Can't do this button changed to Sure? Stop asking, waiting for a second click" width="680">
 </picture>
 
 <picture>
