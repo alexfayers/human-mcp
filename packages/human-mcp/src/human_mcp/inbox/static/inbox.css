@@ -120,7 +120,7 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .end { margin-left: auto; display: flex; gap: 1.1rem; }
 .primary {
   background: var(--accent); color: var(--on-accent); font-weight: 500;
-  padding: .45rem 1.1rem; border-radius: 8px;
+  padding: .45rem 1.1rem; border-radius: 8px; line-height: 1.5rem;
 }
 .attach { position: relative; overflow: hidden; }
 .attach input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -134,7 +134,7 @@ textarea:focus { outline: none; border-color: var(--accent); }
 
 .quiet[data-confirm][data-armed]:not(:disabled) {
   background: var(--danger); color: var(--on-danger); font-weight: 500;
-  padding: .45rem .8rem; margin: -.45rem -.8rem; border-radius: 8px;
+  padding: .45rem .8rem; margin: -.45rem 0; border-radius: 8px; line-height: 1.5rem;
 }
 
 .secrets { margin-top: .75rem; padding: .75rem .9rem; border-radius: 10px; background: var(--soft); }
