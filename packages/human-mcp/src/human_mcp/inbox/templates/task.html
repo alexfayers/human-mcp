@@ -16,7 +16,7 @@
       <div class="meta">{{ [task.agent or "agent", task.session_name, task.cwd, task.age_seconds | age] | select | join(" · ") }} · <span class="state{% if attention %} attention{% endif %}">{{ label }}</span></div>
     </header>
     <div class="body">
-      {% if task.pr %}<p class="pr">Closes by itself once you {{ "mark it ready" if task.pr_done_when == "ready" else "review it" }}: <a href="{{ task.pr }}">{{ task.pr }}</a></p>{% endif %}
+      {% if task.pr %}<p class="pr">Closes by itself once you {{ "mark it ready" if task.pr_done_when == "ready" else "review it" }}: <a href="{{ task.pr }}" class="agent-link" title="Link written by the agent">{{ task.pr }}</a></p>{% endif %}
       {% if task.follows %}
       <p class="follows">Follow-up to: {{ task.follows.title }}{% if task.follows | answer %} - {{ task.follows | answer }}{% endif %}</p>
       {% endif %}
