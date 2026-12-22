@@ -83,7 +83,7 @@ class Store(CapabilityStore):
         with self._sessions.begin() as db:
             settle(db, now)
             touch(db, session, now)
-            claimed = set(db.scalars(orphans(self.human, cwd, session, now).distinct()))
+            claimed = set(db.scalars(orphans(cwd, session, now).distinct()))
             db.execute(
                 update(TaskRecord)
                 .where(func.coalesce(TaskRecord.group_id, TaskRecord.id).in_(claimed))
@@ -116,7 +116,6 @@ class Store(CapabilityStore):
             task = session.scalar(
                 select(TaskRecord).where(
                     TaskRecord.id == task_id,
-                    TaskRecord.human == self.human,
                     TaskRecord.decline_kind == "agent_can",
                     owned_by(task_id, owner),
                 )
@@ -149,16 +148,11 @@ class Store(CapabilityStore):
         with self._sessions.begin() as session:
             settle(session, self._clock())
             saved = dict(
-                session.execute(
-                    select(CapabilityRecord.id, CapabilityRecord.required).where(
-                        CapabilityRecord.human == self.human
-                    )
-                ).all()
+                session.execute(select(CapabilityRecord.id, CapabilityRecord.required)).all()
             )
             tasks = session.scalars(
                 select(TaskRecord)
                 .where(
-                    TaskRecord.human == self.human,
                     TaskRecord.status != "waiting",
                     TaskRecord.open | (TaskRecord.updated_at > now - RECENT_SECONDS),
                 )
@@ -184,15 +178,14 @@ class Store(CapabilityStore):
 
     def take_alert(self, batch_seconds: float) -> Alert | None:
         now = self._clock()
-        mine = TaskRecord.human == self.human
         with self._sessions.begin() as session:
             settle(session, self._clock())
-            last = session.scalar(select(func.max(TaskRecord.notified_at)).where(mine))
+            last = session.scalar(select(func.max(TaskRecord.notified_at)))
             if last is not None and last > now - batch_seconds:
                 return None
             tasks = session.scalars(
                 select(TaskRecord)
-                .where(mine, TaskRecord.status == "pending", TaskRecord.notified_at.is_(None))
+                .where(TaskRecord.status == "pending", TaskRecord.notified_at.is_(None))
                 .order_by(TaskRecord.number)
             ).all()
             units: dict[str, TaskRecord] = {}
@@ -218,7 +211,6 @@ class Store(CapabilityStore):
                 select(
                     TaskRecord.id, TaskRecord.pr, TaskRecord.pr_done_when, TaskRecord.created_at
                 ).where(
-                    TaskRecord.human == self.human,
                     TaskRecord.pr.is_not(None),
                     TaskRecord.status.in_(["pending", "needs_info"]),
                 )
@@ -375,7 +367,7 @@ class Store(CapabilityStore):
                 func.max(TaskRecord.orphaned(self._clock() - ORPHANED_SECONDS)).label("orphaned"),
             )
             .outerjoin(TaskRecord.group)
-            .where(TaskRecord.human == self.human, TaskRecord.cwd == cwd, TaskRecord.open)
+            .where(TaskRecord.cwd == cwd, TaskRecord.open)
             .group_by(task_or_group)
             .order_by(func.min(TaskRecord.created_at), func.min(TaskRecord.number))
         )
