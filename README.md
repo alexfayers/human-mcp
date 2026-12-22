@@ -2,7 +2,10 @@
 
 An MCP server that lets agents ask you to do things, like run a query or review a PR. You answer in a web inbox.
 
-![Inbox](docs/images/inbox.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/inbox-dark.png">
+  <img src="docs/images/inbox-light.png" alt="The human-mcp inbox showing a task to run a SQL query, with a Done button and options to ask for more info, do it yourself, skip it or say you cannot do it" width="680">
+</picture>
 
 ## Quick start
 
@@ -66,9 +69,36 @@ Answer each task with Done, Ask for more info, Do it yourself, Not now or Can't 
 - Each task shows who acts next, such as "The agent is waiting for you".
 - Recent lists answered tasks with the button you used.
 
-![Task](docs/images/task.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/task-form-dark.png">
+  <img src="docs/images/task-form-light.png" alt="A task with typed answer fields: a yes or no question, a verdict list and a comments box" width="680">
+</picture>
+
+Ask for more info opens a box for your question:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/ask-dark.png">
+  <img src="docs/images/ask-light.png" alt="The box that opens when you choose Ask for more info, with a field for your question to the agent and Send and Cancel buttons" width="680">
+</picture>
+
+Can't do this asks you to click twice:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/cannot-dark.png">
+  <img src="docs/images/cannot-light.png" alt="The Can't do this button changed to Sure? Stop asking, waiting for a second click" width="680">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/recent-dark.png">
+  <img src="docs/images/recent-light.png" alt="The Recent tab listing answered tasks, each with the button used, such as Done, Not now or Can't do this" width="680">
+</picture>
 
 Under "Capabilities", add notes for agents on each kind of task. Add required items, which agents must include, to the ones under "I can do this". Use "Add one" to save a kind of task yourself.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/capabilities-dark.png">
+  <img src="docs/images/capabilities-light.png" alt="The Capabilities tab listing kinds of task under I can do this, each with a notes box and required items, under Can't do this, and the Add one form" width="680">
+</picture>
 
 ## Notifications
 
