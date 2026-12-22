@@ -225,3 +225,18 @@ def test_a_failed_save_leaves_the_old_config_intact(
         save_settings({"token": TOKEN}, path)
     assert path.read_text() == 'server_url = "http://old"\n'
     assert [entry.name for entry in tmp_path.iterdir()] == ["config.toml"]
+
+
+@pytest.mark.parametrize("field", ["server_url", "public_url"])
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1:8765", "http://localhost:8765", "http://[::1]:8765", "https://a.example"],
+)
+def test_config_accepts_https_and_plain_http_on_loopback(field: str, url: str) -> None:
+    assert getattr(Config.model_validate({field: url}), field) is not None
+
+
+@pytest.mark.parametrize("field", ["server_url", "public_url"])
+def test_config_refuses_plain_http_beyond_loopback(field: str) -> None:
+    with pytest.raises(ValidationError, match="https"):
+        Config.model_validate({field: "http://inbox.example.com"})

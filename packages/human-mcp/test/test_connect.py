@@ -52,3 +52,10 @@ def test_connect_saves_nothing_when_the_token_check_cannot_reach_the_server(
     with pytest.raises(SystemExit, match="Could not check the token"):
         connect(server_url, TOKEN, path)
     assert not path.exists()
+
+
+def test_connect_refuses_plain_http_beyond_loopback(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    with pytest.raises(SystemExit, match="https"):
+        connect("http://inbox.example.com", TOKEN, path)
+    assert not path.exists()

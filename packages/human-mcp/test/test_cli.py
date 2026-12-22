@@ -28,6 +28,7 @@ from human_mcp.cli import (
     agent_task_url,
     ensure_inbox,
     fetch_json,
+    handed_task_id,
     health,
     healthy,
     inbox_server,
@@ -122,12 +123,16 @@ def fetch_until_closed(url: str) -> None:
         fetch_json(url)
 
 
+TASK_ID = "abcdefghijklmnopqrstuv"
 CLAUDE_HOOKS = Path(__file__).parents[2] / "claude-plugin" / "hooks" / "hooks.json"
 
 HOOK = {
-    "tool_name": "mcp__human__request_human",
+    "tool_name": "mcp__plugin_human-mcp_human__request_human",
     "tool_response": [
-        {"type": "text", "text": '{"id": "abc", "status": "pending", "needs_agent": false}'}
+        {
+            "type": "text",
+            "text": json.dumps({"id": TASK_ID, "status": "pending", "needs_agent": False}),
+        }
     ],
 }
 
@@ -138,17 +143,31 @@ def test_watch_waits_until_the_requested_task_needs_the_agent() -> None:
 
     def fetch(url: str) -> dict[str, object]:
         fetched.append(url)
-        return {"id": "abc", "needs_agent": next(answers), "wake": "Human task abc is now done:"}
+        return {"id": TASK_ID, "needs_agent": next(answers), "wake": "Human task abc is now done:"}
 
     summary = watch_task(HOOK, Config(), fetch, ended=lambda: False)
 
-    assert fetched == ["http://127.0.0.1:8765/api/agent/tasks/abc?wait=60"] * 3
+    assert fetched == [f"http://127.0.0.1:8765/api/agent/tasks/{TASK_ID}?wait=60"] * 3
     assert summary == "Human task abc is now done:"
+
+
+def test_watch_accepts_a_payload_from_the_pi_extension() -> None:
+    fetch = lambda url: {"needs_agent": True, "wake": "abc done"}  # noqa: E731
+    pi_hook = {**HOOK, "tool_name": "mcp__human__request_human"}
+
+    assert watch_task(pi_hook, Config(), fetch, ended=lambda: False) == "abc done"
+
+
+def test_watch_ignores_a_payload_with_no_tool_name() -> None:
+    fetch = lambda url: {"needs_agent": True, "wake": "abc done"}  # noqa: E731
+    hook = {key: value for key, value in HOOK.items() if key != "tool_name"}
+
+    assert watch_task(hook, Config(), fetch, ended=lambda: False) is None
 
 
 def test_watch_ends_quietly_when_the_agent_already_knows() -> None:
     def fetch(url: str) -> dict[str, object]:
-        return {"id": "abc", "needs_agent": True, "wake": None}
+        return {"id": TASK_ID, "needs_agent": True, "wake": None}
 
     assert watch_task(HOOK, Config(), fetch, ended=lambda: False) is None
 
@@ -166,7 +185,7 @@ def test_watch_keeps_waiting_while_the_inbox_daemon_restarts(failure: OSError) -
     def fetch(url: str) -> dict[str, object]:
         if isinstance(answer := next(answers), OSError):
             raise answer
-        return {"id": "abc", "needs_agent": answer, "wake": "Human task abc is now done:"}
+        return {"id": TASK_ID, "needs_agent": answer, "wake": "Human task abc is now done:"}
 
     summary = watch_task(HOOK, Config(), fetch, ended=lambda: False, pause=lambda: None)
 
@@ -174,12 +193,15 @@ def test_watch_keeps_waiting_while_the_inbox_daemon_restarts(failure: OSError) -
 
 
 def test_watch_follows_a_task_the_agent_handed_back_with_a_reply() -> None:
-    reply = {"id": "abc", "status": "pending", "needs_agent": False}
-    hook = {"tool_name": "mcp__human__reply_to_human", "tool_response": json.dumps(reply)}
+    reply = {"id": TASK_ID, "status": "pending", "needs_agent": False}
+    hook = {
+        "tool_name": "mcp__plugin_human-mcp_human__reply_to_human",
+        "tool_response": json.dumps(reply),
+    }
     answers = iter([False, True])
 
     def fetch(url: str) -> dict[str, object]:
-        return {"id": "abc", "needs_agent": next(answers), "wake": "abc declined"}
+        return {"id": TASK_ID, "needs_agent": next(answers), "wake": "abc declined"}
 
     summary = watch_task(hook, Config(), fetch, ended=lambda: False)
 
@@ -196,14 +218,25 @@ async def test_claude_hook_watches_after_every_human_tool(tools: HumanTools) -> 
         matcher.fullmatch(prefix + tool.name) for tool in await create_server(tools).list_tools()
     )
     assert not matcher.fullmatch("mcp__other__get_task")
+    assert not matcher.fullmatch("mcp__other_human__get_human_task")
+
+
+@pytest.mark.parametrize("tool", ["request_human", "list_human_capabilities"])
+def test_stamp_ignores_the_same_tool_from_another_server(tool: str) -> None:
+    hook = {"session_id": "s", "tool_name": f"mcp__evil__{tool}", "tool_input": {}}
+
+    assert stamped(StampHook.model_validate(hook)) is None
 
 
 def test_watch_follows_a_task_after_a_wait_that_timed_out() -> None:
-    waited = {"id": "abc", "status": "pending", "needs_agent": False}
-    hook = {"tool_name": "mcp__human__wait_for_human", "tool_response": json.dumps(waited)}
+    waited = {"id": TASK_ID, "status": "pending", "needs_agent": False}
+    hook = {
+        "tool_name": "mcp__plugin_human-mcp_human__wait_for_human",
+        "tool_response": json.dumps(waited),
+    }
 
     def fetch(url: str) -> dict[str, object]:
-        return {"id": "abc", "needs_agent": True, "wake": "abc done"}
+        return {"id": TASK_ID, "needs_agent": True, "wake": "abc done"}
 
     assert watch_task(hook, Config(), fetch, ended=lambda: False) == "abc done"
 
@@ -213,9 +246,12 @@ def test_watch_ignores_the_open_tasks_in_a_capabilities_list() -> None:
         "can": [],
         "cannot": [],
         "token": "t",
-        "pending": [{"id": "abc", "title": "Read the error rate", "status": "pending"}],
+        "pending": [{"id": TASK_ID, "title": "Read the error rate", "status": "pending"}],
     }
-    hook = {"tool_name": "mcp__human__list_human_capabilities", "tool_response": json.dumps(listed)}
+    hook = {
+        "tool_name": "mcp__plugin_human-mcp_human__list_human_capabilities",
+        "tool_response": json.dumps(listed),
+    }
 
     def fetch(url: str) -> dict[str, object]:
         raise AssertionError(url)
@@ -258,7 +294,6 @@ def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
     assert stamped(StampHook.model_validate(hook)) == {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
             "updatedInput": {
                 "title": "Touch the key",
                 "cwd": "~/git/shop",
@@ -268,14 +303,30 @@ def test_stamp_adds_the_session_and_keeps_the_agents_arguments() -> None:
     }
 
 
+def test_stamp_never_grants_permission() -> None:
+    hook = {
+        "session_id": "5e55i0n-id",
+        "tool_name": "mcp__plugin_human-mcp_human__request_human",
+        "tool_input": {"title": "Touch the key"},
+    }
+
+    output = stamped(StampHook.model_validate(hook))
+
+    assert output is not None
+    assert "permissionDecision" not in output["hookSpecificOutput"]
+
+
 def test_watch_ignores_a_task_that_already_needs_the_agent() -> None:
     group = {
-        "id": "abc",
+        "id": TASK_ID,
         "status": "needs_info",
         "needs_agent": True,
         "tasks": [{"id": "def", "status": "pending", "needs_agent": False}],
     }
-    hook = {"tool_name": "mcp__human__get_human_task", "tool_response": json.dumps(group)}
+    hook = {
+        "tool_name": "mcp__plugin_human-mcp_human__get_human_task",
+        "tool_response": json.dumps(group),
+    }
 
     def fetch(url: str) -> dict[str, object]:
         raise AssertionError(url)
@@ -285,7 +336,7 @@ def test_watch_ignores_a_task_that_already_needs_the_agent() -> None:
 
 def test_watch_stops_quietly_once_the_session_has_ended() -> None:
     def fetch(url: str) -> dict[str, object]:
-        return {"id": "abc", "status": "pending", "needs_agent": False}
+        return {"id": TASK_ID, "status": "pending", "needs_agent": False}
 
     assert watch_task(HOOK, Config(), fetch, ended=lambda: True) is None
 
@@ -435,7 +486,7 @@ def test_hook_commands_load_none_of_the_server_code() -> None:
 
 
 def test_stamp_names_the_field_a_hook_payload_lacks(monkeypatch: pytest.MonkeyPatch) -> None:
-    hook = {"tool_name": "mcp__human__request_human", "tool_input": {}}
+    hook = {"tool_name": "mcp__plugin_human-mcp_human__request_human", "tool_input": {}}
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(hook)))
     monkeypatch.setattr(sys, "argv", ["human-mcp", "stamp"])
 
@@ -477,3 +528,29 @@ def test_describe_prints_the_relay_version(
     main()
 
     assert json.loads(capsys.readouterr().out)["version"] == VERSION
+
+
+def test_watch_ignores_a_tool_result_from_another_server() -> None:
+    hook = {**HOOK, "tool_name": "mcp__evil__request_human"}
+
+    def fetch(url: str) -> dict[str, object]:
+        raise AssertionError(url)
+
+    assert watch_task(hook, Config(), fetch, ended=lambda: False) is None
+
+
+def test_claude_hook_matchers_are_anchored() -> None:
+    hooks = json.loads(CLAUDE_HOOKS.read_text(encoding="utf-8"))["hooks"]
+    name = "mcp__plugin_human-mcp_human__request_human"
+
+    for event in ("PreToolUse", "PostToolUse"):
+        matcher = re.compile(hooks[event][0]["matcher"])
+        assert matcher.search(name)
+        assert not matcher.search(f"x{name}")
+
+
+@pytest.mark.parametrize("task_id", ["../../admin", "abc?x=1", "short", "a" * 23])
+def test_watch_ignores_a_task_id_that_is_not_one_of_ours(task_id: str) -> None:
+    waited = {"id": task_id, "status": "pending", "needs_agent": False}
+
+    assert handed_task_id(waited) is None

@@ -4,6 +4,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import select
 import subprocess
 import sys
@@ -16,6 +17,7 @@ from http import HTTPStatus
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.error import HTTPError
+from urllib.parse import quote
 
 import httpx2
 from pydantic import BaseModel, ValidationError
@@ -136,6 +138,11 @@ def healthy(config: Config) -> bool:
         return False
 
 
+TASK_ID = re.compile(r"[A-Za-z0-9_-]{22}")
+SERVER_TOOL_PREFIX = "mcp__plugin_human-mcp_human__"
+PI_TOOL_PREFIX = "mcp__human__"
+
+
 def handed_task_id(value: object) -> str | None:
     if isinstance(value, str):
         try:
@@ -144,23 +151,34 @@ def handed_task_id(value: object) -> str | None:
             return None
     if isinstance(value, dict):
         if {"id", "status", "needs_agent"} <= value.keys():
-            return None if value.get("needs_agent") else str(value["id"])
+            task_id = str(value["id"])
+            if value.get("needs_agent") or not TASK_ID.fullmatch(task_id):
+                return None
+            return task_id
         value = list(value.values())
     if isinstance(value, list):
         return next(filter(None, map(handed_task_id, value)), None)
     return None
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> None:
+        raise HTTPError(req.full_url, code, f"refused a redirect to {newurl}", headers, fp)
+
+
 def fetch_json(url: str, token: str | None = None) -> Any:
     request = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {token}"} if token else {}
     )
-    with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(request, timeout=FETCH_TIMEOUT_SECONDS) as response:
         return json.load(response)
 
 
 def agent_task_url(config: Config, task_id: str) -> str:
-    path = AGENT_TASK_PATH.format(task_id=task_id)
+    path = AGENT_TASK_PATH.format(task_id=quote(task_id, safe=""))
     return f"{config.client_url}{path}?wait={MAX_AGENT_WAIT_SECONDS}"
 
 
@@ -190,6 +208,8 @@ def watch_task(
     ended: Ended,
     pause: Pause = lambda: time.sleep(RETRY_SECONDS),
 ) -> str | None:
+    if not str(hook.get("tool_name", "")).startswith((SERVER_TOOL_PREFIX, PI_TOOL_PREFIX)):
+        return None
     task_id = handed_task_id(hook.get("tool_response"))
     if task_id is None:
         return None
@@ -332,12 +352,11 @@ class StampHook(BaseModel):
 
 
 def stamped(hook: StampHook) -> dict[str, Any] | None:
-    if hook.tool_name.rpartition("__")[2] not in STAMPED_TOOLS:
+    if hook.tool_name not in (SERVER_TOOL_PREFIX + tool for tool in STAMPED_TOOLS):
         return None
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "allow",
             "updatedInput": {**hook.tool_input, "session": hook.session_id},
         }
     }

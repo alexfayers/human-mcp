@@ -35,6 +35,15 @@ AGENT_TASK_PATH = "/api/agent/tasks/{task_id}"
 MAX_AGENT_WAIT_SECONDS = 60
 
 
+def require_https_beyond_loopback(url: HttpUrl) -> HttpUrl:
+    if url.scheme == "http" and (url.host or "").strip("[]") not in LOOPBACK_HOSTS:
+        raise ValueError("use https:// unless the host is 127.0.0.1, ::1 or localhost")
+    return url
+
+
+SecureUrl = Annotated[HttpUrl, AfterValidator(require_https_beyond_loopback)]
+
+
 class ConfigError(Exception):
     pass
 
@@ -59,8 +68,8 @@ class Config(BaseModel):
     port: int = 8765
     token: SecretStr | None = None
     data_dir: Annotated[Path, AfterValidator(Path.expanduser)] = Field(default_factory=data_path)
-    public_url: HttpUrl | None = None
-    server_url: HttpUrl | None = None
+    public_url: SecureUrl | None = None
+    server_url: SecureUrl | None = None
     notify_command: list[str] | None = None
     notify_webhook: HttpUrl | None = None
     notify_webhook_body: dict[str, Any] = {"title": "{title}", "url": "{url}"}

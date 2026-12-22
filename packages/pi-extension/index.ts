@@ -49,7 +49,7 @@ function writeCache(key: string | undefined, details: AddOnDetails) {
 	} catch {}
 }
 
-function watch(result: unknown, wakeExitCode: number, signal: AbortSignal): Promise<string | undefined> {
+function watch(toolName: string, result: unknown, wakeExitCode: number, signal: AbortSignal): Promise<string | undefined> {
 	return new Promise((resolve) => {
 		const child = spawn(COMMAND, [...ARGS, "watch"], { detached: true, stdio: ["pipe", "ignore", "pipe"] });
 		const stop = () => {
@@ -66,7 +66,7 @@ function watch(result: unknown, wakeExitCode: number, signal: AbortSignal): Prom
 			signal.removeEventListener("abort", stop);
 			resolve(code === wakeExitCode ? wake.trim() : undefined);
 		});
-		child.stdin.end(JSON.stringify({ tool_response: result }));
+		child.stdin.end(JSON.stringify({ tool_name: toolName, tool_response: result }));
 	});
 }
 
@@ -83,12 +83,12 @@ export default function (pi: ExtensionAPI) {
 		watches.delete(taskId);
 	}
 
-	async function wakeWhenAnswered(taskId: string, result: unknown) {
+	async function wakeWhenAnswered(toolName: string, taskId: string, result: unknown) {
 		if (!details) return;
 		stopWatching(taskId);
 		const controller = new AbortController();
 		watches.set(taskId, controller);
-		const wake = await watch(result, details.wake_exit_code, controller.signal);
+		const wake = await watch(toolName, result, details.wake_exit_code, controller.signal);
 		if (watches.get(taskId) !== controller) return;
 		watches.delete(taskId);
 		if (wake)
@@ -135,7 +135,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("tool_execution_end", (event) => {
 		const taskId = (event.result as McpResult | undefined)?.structuredContent?.structuredContent?.id;
-		if (event.toolName.startsWith(TOOL_PREFIX) && taskId) void wakeWhenAnswered(taskId, event.result);
+		if (event.toolName.startsWith(TOOL_PREFIX) && taskId) void wakeWhenAnswered(event.toolName, taskId, event.result);
 	});
 
 	pi.on("session_shutdown", () => {

@@ -316,17 +316,21 @@ def watching(pr: str | None, done_when: PrDoneWhen) -> dict[str, Any]:
     return {"pr": pr, "pr_done_when": done_when if pr else None}
 
 
+TOOL_NAMES = (
+    "list_human_capabilities",
+    "request_human",
+    "get_human_task",
+    "wait_for_human",
+    "reply_to_human",
+    "revise_human_task",
+    "cancel_human_task",
+    "confirm_human_agent_can",
+)
+
+
 def create_server(tools: HumanTools, wakes: bool = False) -> MCPServer:
     server = MCPServer("human", version=VERSION, instructions=instructions(wakes))
-    for tool in (
-        tools.list_human_capabilities,
-        tools.request_human,
-        tools.get_human_task,
-        tools.wait_for_human,
-        tools.reply_to_human,
-        tools.revise_human_task,
-        tools.cancel_human_task,
-        tools.confirm_human_agent_can,
-    ):
+    for name in TOOL_NAMES:
+        tool = getattr(tools, name)
         server.add_tool(tool, description=describe(tool))
     return server

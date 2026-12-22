@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "mcp__.*__(list_human_capabilities|request_human)",
+        "matcher": "^mcp__plugin_human-mcp_human__(list_human_capabilities|request_human)$",
         "hooks": [
           {
             "type": "command",
@@ -18,7 +18,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp__.*__.*human.*",
+        "matcher": "^mcp__plugin_human-mcp_human__.*$",
         "hooks": [
           {
             "type": "command",
