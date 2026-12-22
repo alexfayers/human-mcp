@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 const NAME = "human-mcp";
 const SERVER = "human";
 const TOOL_PREFIX = `mcp__${SERVER}__`;
-const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "uvx human-mcp@0.3.0").split(" "); // x-release-please-version
+const [COMMAND, ...ARGS] = (process.env.HUMAN_MCP_COMMAND ?? "uvx human-mcp@1.0.0").split(" "); // x-release-please-version
 
 type AddOnDetails = { instructions: string; stamped_tools: string[]; wake_exit_code: number };
 type McpResult = { structuredContent?: { structuredContent?: { id?: string } } };

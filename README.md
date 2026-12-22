@@ -26,7 +26,7 @@ Needs [Docker](https://docs.docker.com/get-started/get-docker/) and [uv](https:/
 
    <!-- x-release-please-start-version -->
    ```sh
-   uvx human-mcp@0.3.0 connect http://127.0.0.1:8765
+   uvx human-mcp@1.0.0 connect http://127.0.0.1:8765
    ```
    <!-- x-release-please-end -->
 
@@ -52,7 +52,7 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
    ```
 
    <!-- x-release-please-start-version -->
-   Other agents: add an MCP server named `human` that runs `uvx human-mcp@0.3.0 stdio`.
+   Other agents: add an MCP server named `human` that runs `uvx human-mcp@1.0.0 stdio`.
    <!-- x-release-please-end -->
 
 2. Start your agent and open [http://127.0.0.1:8765/](http://127.0.0.1:8765/). With Docker, leave the username blank and use the token as the password.
@@ -145,7 +145,7 @@ export HUMAN_MCP_HOST=0.0.0.0
 
 <!-- x-release-please-start-version -->
 ```sh
-uvx human-mcp@0.3.0 remote
+uvx human-mcp@1.0.0 remote
 ```
 <!-- x-release-please-end -->
 
@@ -153,7 +153,7 @@ In another shell:
 
 <!-- x-release-please-start-version -->
 ```sh
-uvx human-mcp@0.3.0 token
+uvx human-mcp@1.0.0 token
 ```
 <!-- x-release-please-end -->
 
@@ -161,7 +161,7 @@ On each agent's host:
 
 <!-- x-release-please-start-version -->
 ```sh
-uvx human-mcp@0.3.0 connect https://inbox.example.com
+uvx human-mcp@1.0.0 connect https://inbox.example.com
 ```
 <!-- x-release-please-end -->
 
