@@ -1,12 +1,12 @@
 :root {
   color-scheme: light dark;
   --page: #f6f6f4; --card: #fff; --text: #1c1c1c; --muted: #77777a; --line: #e4e4e0;
-  --soft: #f1f1ee; --accent: #2b59c3; --on-accent: #fff; --warn: #b45309; --danger: #c62828;
+  --soft: #f1f1ee; --accent: #2b59c3; --on-accent: #fff; --warn: #b45309; --danger: #c62828; --on-danger: #fff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --page: #121213; --card: #1b1b1d; --text: #ececec; --muted: #8e8e93; --line: #2c2c2f;
-    --soft: #242427; --accent: #7aa2f7; --on-accent: #10131a; --warn: #f0a75a; --danger: #f07178;
+    --soft: #242427; --accent: #7aa2f7; --on-accent: #10131a; --warn: #f0a75a; --danger: #f07178; --on-danger: #1b1012;
   }
 }
 * { box-sizing: border-box; }
@@ -128,8 +128,13 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .task form > .question { width: min(32rem, calc(100% - 2rem)); padding: 1.25rem; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; }
 .question::backdrop { background: rgb(0 0 0 / .45); }
 .question .field { display: block; }
-[data-confirm]:hover:not(:disabled), .quiet[data-confirm]:hover:not(:disabled), [data-confirm][data-armed] {
+[data-confirm]:not([data-armed]):hover:not(:disabled), .quiet[data-confirm]:not([data-armed]):hover:not(:disabled) {
   color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.quiet[data-confirm][data-armed]:not(:disabled) {
+  background: var(--danger); color: var(--on-danger); font-weight: 500;
+  padding: .45rem .8rem; margin: -.45rem -.8rem; border-radius: 8px;
 }
 
 .secrets { margin-top: .75rem; padding: .75rem .9rem; border-radius: 10px; background: var(--soft); }
