@@ -175,6 +175,20 @@ claude mcp add --transport http human https://inbox.example.com/mcp --header "Au
 
 Use a TLS proxy on untrusted networks, and set `public_url` to its address.
 
+## Development
+
+Run the inbox from your checkout on [http://127.0.0.1:8767/](http://127.0.0.1:8767/), with its own data. Set `HUMAN_MCP_DEV_PORT` to use another port.
+
+```sh
+docker compose -p human-mcp-dev -f compose.yaml -f compose.dev.yaml up --watch
+```
+
+To show its token:
+
+```sh
+docker compose -p human-mcp-dev -f compose.yaml -f compose.dev.yaml exec human-mcp human-mcp token
+```
+
 ## For agent and add-on authors
 
 See [AGENTS.md](AGENTS.md).

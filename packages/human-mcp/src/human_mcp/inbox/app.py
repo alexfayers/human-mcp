@@ -1,4 +1,5 @@
 import math
+import os
 import traceback
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, nullcontext
@@ -17,6 +18,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from human_mcp.config import AGENT_TASK_PATH, LOCAL_HOSTS, MAX_AGENT_WAIT_SECONDS
 from human_mcp.inbox.auth import TokenAuth
@@ -49,6 +51,19 @@ Endpoint = Callable[[Request], Awaitable[Response]]
 Write = Callable[[Request], Awaitable[Response | None]]
 Pause = Callable[[], Awaitable[None]]
 Notify = Callable[[Alert], None]
+
+
+class DevStaticFiles(StaticFiles):
+    def file_response(
+        self,
+        full_path: str | os.PathLike[str],
+        stat_result: os.stat_result,
+        scope: Scope,
+        status_code: int = 200,
+    ) -> Response:
+        response = super().file_response(full_path, stat_result, scope, status_code)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 class Reply(BaseModel):
@@ -162,6 +177,7 @@ def create_app(
     token: str | None = None,
     origins: Sequence[str] = (),
     max_upload_bytes: int = 25 * 1024 * 1024,
+    dev: bool = False,
 ) -> Starlette:
     def render_inbox(template: str = "inbox.html") -> str:
         return render(
@@ -280,6 +296,7 @@ def create_app(
                 yield
             background.cancel_scope.cancel()
 
+    static_files = DevStaticFiles if dev else StaticFiles
     return Starlette(
         lifespan=lifespan,
         routes=[
@@ -292,7 +309,7 @@ def create_app(
             Route("/capabilities/{capability_id}", write(edit_capability), methods=["POST"]),
             Route(VERSION_PATH, server_version),
             Route(AGENT_TASK_PATH, agent_task),
-            Mount("/static", StaticFiles(packages=[("human_mcp.inbox", "static")])),
+            Mount("/static", static_files(packages=[("human_mcp.inbox", "static")])),
             *(mcp.routes if mcp else []),
         ],
         middleware=[
