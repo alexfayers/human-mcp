@@ -71,7 +71,7 @@ class Config(BaseModel):
     public_url: SecureUrl | None = None
     server_url: SecureUrl | None = None
     notify_command: list[str] | None = None
-    notify_webhook: HttpUrl | None = None
+    notify_webhook: SecureUrl | None = None
     notify_webhook_body: dict[str, Any] = {"title": "{title}", "url": "{url}"}
     notify_batch_seconds: float = 60
     default_ttl_hours: float = 24
@@ -160,7 +160,7 @@ def save_settings(settings: dict[str, str], path: Path | None = None) -> None:
         current = tomllib.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"{path}: {error}") from error
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     descriptor, partial = tempfile.mkstemp(dir=path.parent, prefix=".config-")
     try:
         with os.fdopen(descriptor, "wb") as file:

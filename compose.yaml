@@ -12,6 +12,10 @@ services:
       HUMAN_MCP_NOTIFY_WEBHOOK_BODY: ${HUMAN_MCP_NOTIFY_WEBHOOK_BODY:-}
     volumes:
       - data:/data
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp
     restart: unless-stopped
 
 volumes:

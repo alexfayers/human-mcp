@@ -240,3 +240,21 @@ def test_config_accepts_https_and_plain_http_on_loopback(field: str, url: str) -
 def test_config_refuses_plain_http_beyond_loopback(field: str) -> None:
     with pytest.raises(ValidationError, match="https"):
         Config.model_validate({field: "http://inbox.example.com"})
+
+
+@pytest.mark.parametrize("url", ["http://hooks.example.com/x", "http://10.0.0.5/x"])
+def test_config_refuses_a_plain_http_webhook_beyond_loopback(url: str) -> None:
+    with pytest.raises(ValidationError, match="https"):
+        Config.model_validate({"notify_webhook": url})
+
+
+@pytest.mark.parametrize("url", ["http://localhost:9/x", "https://hooks.example.com/x"])
+def test_config_accepts_https_and_loopback_webhooks(url: str) -> None:
+    assert Config.model_validate({"notify_webhook": url}).notify_webhook is not None
+
+
+def test_saving_settings_creates_a_private_config_dir_and_file(tmp_path: Path) -> None:
+    path = tmp_path / "new" / "config.toml"
+    save_settings({"token": TOKEN}, path)
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    assert path.stat().st_mode & 0o777 == 0o600
