@@ -307,9 +307,8 @@ def stdio(config: Config) -> None:
 
 def connect(url: str, token: str | None, path: Path | None = None) -> None:
     try:
-        config = Config.model_validate(
-            {"server_url": url, "token": token or getpass.getpass("Token: ")}
-        )
+        token = token or os.environ.get("HUMAN_MCP_TOKEN") or getpass.getpass("Token: ")
+        config = Config.model_validate({"server_url": url, "token": token})
         if config.token_value is None:
             raise SystemExit("No token given.")
         if not healthy(config):
@@ -328,6 +327,8 @@ def connect(url: str, token: str | None, path: Path | None = None) -> None:
         if not isinstance(details, dict) or not isinstance(details.get("api_version"), int):
             raise SystemExit(not_human_mcp)
         save_settings({"server_url": config.client_url, "token": str(config.token_value)}, path)
+    except EOFError:
+        raise SystemExit("No token given.") from None
     except ConfigError as error:
         raise SystemExit(str(error)) from None
     except ValidationError as error:
@@ -409,12 +410,11 @@ def main() -> None:
         commands.add_parser(name, help=summary)
     connecting = commands.choices["connect"]
     connecting.add_argument("url", help="address of the server, such as https://inbox.example.com")
-    connecting.add_argument("--token", help="the server's token, asked for when left out")
     args = parser.parse_args()
     name = args.command
     command, _ = COMMANDS[name]
     if name == "connect":
-        return command(args.url, args.token)
+        return command(args.url, None)
     if name in CONFIGLESS_COMMANDS:
         return command()
     try:

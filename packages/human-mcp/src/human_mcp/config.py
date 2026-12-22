@@ -202,7 +202,7 @@ def make_token(data_dir: Path, saved: Path) -> str:
     finally:
         os.unlink(partial)
     print(
-        f"Saved token {token} in {saved}. Show it with: human-mcp token",
+        f"Saved a new token in {saved}. Show it with: human-mcp token",
         file=sys.stderr,
     )
     return token

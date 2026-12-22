@@ -1,5 +1,6 @@
 import http.server
 import stat
+import sys
 import threading
 import tomllib
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import pytest
 from conftest import TOKEN
 
-from human_mcp.cli import connect
+from human_mcp.cli import connect, main
 from human_mcp.config import HOST
 
 
@@ -40,6 +41,33 @@ def test_connect_saves_nothing_when_no_token_is_given(
     monkeypatch.setattr("getpass.getpass", lambda prompt: "")
     path = tmp_path / "config.toml"
     with pytest.raises(SystemExit, match="No token"):
+        connect(server_url, None, path)
+    assert not path.exists()
+
+
+def test_connect_reads_the_token_from_the_environment_without_prompting(
+    server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_prompt(prompt: str) -> str:
+        raise AssertionError("prompted")
+
+    monkeypatch.setattr("getpass.getpass", no_prompt)
+    monkeypatch.setenv("HUMAN_MCP_TOKEN", TOKEN)
+    path = tmp_path / "config.toml"
+    connect(server_url, None, path)
+    assert tomllib.loads(path.read_text())["token"] == TOKEN
+
+
+def test_connect_exits_cleanly_when_there_is_no_terminal_to_prompt(
+    server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def eof(prompt: str) -> str:
+        raise EOFError
+
+    monkeypatch.setattr("getpass.getpass", eof)
+    monkeypatch.delenv("HUMAN_MCP_TOKEN", raising=False)
+    path = tmp_path / "config.toml"
+    with pytest.raises(SystemExit, match="No token given."):
         connect(server_url, None, path)
     assert not path.exists()
 
@@ -87,3 +115,13 @@ def test_connect_saves_nothing_when_the_server_is_not_human_mcp(
         server.shutdown()
         server.server_close()
     assert not path.exists()
+
+
+def test_connect_takes_no_token_on_the_command_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["human-mcp", "connect", "http://x", "--token", "secret"])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    assert exit_info.value.code == 2
+    assert "--token" in capsys.readouterr().err
