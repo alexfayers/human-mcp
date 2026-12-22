@@ -139,25 +139,13 @@ def shoot(
     selector: str,
     name: str,
     scheme: str,
-    *,
-    until: str | None = None,
-    frame: str | None = None,
 ) -> None:
-    """Saves the element with some margin.
-
-    `until` ends the crop above another element. `frame` sets the left edge and width.
-    """
+    """Saves the element with some margin."""
     box = page.locator(selector).first.bounding_box()
     assert box
-    framed = page.locator(frame).first.bounding_box() if frame else box
-    assert framed
     top = page.evaluate("window.scrollY")
     bottom = box["y"] + box["height"]
-    if until:
-        end = page.locator(until).first.bounding_box()
-        assert end
-        bottom = end["y"] - 30
-    elif selector.startswith("#"):
+    if selector.startswith("#"):
         # A panel fills the page. Crop to its last visible item.
         bottom = page.evaluate(
             f"document.querySelector('{selector}').lastElementChild.getBoundingClientRect().bottom"
@@ -169,9 +157,9 @@ def shoot(
         path=path,
         full_page=True,
         clip={
-            "x": max(framed["x"] - pad, 0),
+            "x": max(box["x"] - pad, 0),
             "y": max(box["y"] + top - lead, 0),
-            "width": min(framed["width"] + 2 * pad, WIDTH),
+            "width": min(box["width"] + 2 * pad, WIDTH),
             "height": bottom - box["y"] + lead + pad,
         },
     )
@@ -193,17 +181,6 @@ def show(page: Page, index: int) -> None:
 def views(page: Page, scheme: str) -> None:
     show(page, 0)
     shoot(page, "article.task:visible", "inbox", scheme)
-    # Can't do this asks twice.
-    page.get_by_role("button", name="Can't do this").click()
-    shoot(
-        page,
-        "article.task:visible .row",
-        "cannot",
-        scheme,
-        until="article.task:visible .options",
-        frame="article.task:visible",
-    )
-    page.reload()
     show(page, 1)
     shoot(page, "article.task:visible", "task-form", scheme)
     page.get_by_role("button", name="Ask for more info").click()
