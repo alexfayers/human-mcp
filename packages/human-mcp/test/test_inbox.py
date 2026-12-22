@@ -42,6 +42,15 @@ async def test_inbox_opens_at_its_plain_address(client: TestClient) -> None:
     assert reply(client, "any", "done", text="Done") == 409
 
 
+async def test_inbox_page_versions_its_static_links(client: TestClient) -> None:
+    from importlib.metadata import version
+
+    v = version("human-mcp")
+    text = client.get("/").text
+    assert f"/static/inbox.css?v={v}" in text
+    assert f"/static/inbox.js?v={v}" in text
+
+
 async def test_inbox_responses_carry_the_security_headers(client: TestClient) -> None:
     for path in ("/", "/health", "/missing"):
         headers = client.get(path).headers
