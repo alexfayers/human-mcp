@@ -30,6 +30,7 @@ from human_mcp.models import (
     Urgency,
 )
 from human_mcp.report import notes
+from human_mcp.store.owners import NoTask
 from human_mcp.store.store import Store
 from human_mcp.version import VERSION
 
@@ -81,9 +82,11 @@ class HumanTools:
         before you ask again. A pending task marked orphaned was left by a session that
         ended: read it with get_human_task, or cancel it with cancel_human_task.
         """
-        if session:
-            self._store.claim_orphans(cwd, session, session_label)
-        return self._store.capabilities(cwd, session)
+        claimed = self._store.claim_orphans(cwd, session, session_label) if session else set()
+        capabilities = self._store.capabilities(cwd, session)
+        for task in capabilities.pending:
+            task.orphaned = task.orphaned or task.id in claimed
+        return capabilities
 
     def request_human(
         self,
@@ -129,8 +132,7 @@ class HumanTools:
         To review a GitHub PR or mark it ready, pass its URL as pr, or on each item, and set
         pr_done_when. Leave out fields: the task closes by itself once the human does it.
         """
-        if after:
-            found(after, self._store.task(after))
+        self._store.seen(session)
         capabilities = self._store.capabilities(cwd, session)
         saved = checked_capability(capability, token, capabilities)
         request = TaskRequest(
@@ -149,19 +151,22 @@ class HumanTools:
             **watching(pr, pr_done_when),
         )
         ttl = self._config.default_ttl_hours if ttl_hours is None else ttl_hours
-        if items:
-            requests = [
-                request.model_copy(
-                    update={"title": item.title, "steps": item.steps or steps}
-                    | watching(item.pr or pr, pr_done_when)
-                )
-                for item in items
-            ]
-            task_id, [first_task_id, *_] = self._store.request_group(
-                title, requests, ttl, as_answered=as_answered
+        requests = [
+            request.model_copy(
+                update={"title": item.title, "steps": item.steps or steps}
+                | watching(item.pr or pr, pr_done_when)
             )
-        else:
-            task_id = first_task_id = self._store.request(request, ttl)
+            for item in items or []
+        ]
+        try:
+            if requests:
+                task_id, [first_task_id, *_] = self._store.request_group(
+                    title, requests, ttl, as_answered=as_answered
+                )
+            else:
+                task_id = first_task_id = self._store.request(request, ttl)
+        except NoTask:
+            found(str(after), None)
         task = found(task_id, self._store.task(task_id))
         task_url = self._config.task_url(first_task_id)
         self._inbox()
@@ -169,16 +174,19 @@ class HumanTools:
             id=task_id, status=task.status, needs_agent=task.needs_agent, inbox_url=task_url
         )
 
-    def get_human_task(self, task_id: str) -> TaskResult:
+    def get_human_task(self, task_id: str, session: Session = None) -> TaskResult:
         """Read a task's status and result without waiting."""
-        return self._result(found(task_id, self._store.task(task_id)))
+        self._store.seen(session)
+        return self._result(self._task(task_id, session), session)
 
     async def wait_for_human(
         self,
         task_id: str,
+        session: Session = None,
         report_progress: Annotated[Progress | None, Resolve(progress_reporter)] = None,
     ) -> TaskResult:
         """Wait a while for the human to finish a task. Call again while it is pending."""
+        self._store.seen(session)
         total = self._config.wait_seconds
 
         async def progress(waited: float) -> None:
@@ -186,15 +194,19 @@ class HumanTools:
                 await report_progress(waited, total)
 
         return self._result(
-            found(task_id, await self._store.wait_until_needs_agent(task_id, total, progress))
+            found(
+                task_id,
+                await self._store.wait_until_needs_agent(task_id, total, progress, session),
+            ),
+            session,
         )
 
-    def reply_to_human(self, task_id: str, text: str) -> TaskResult:
+    def reply_to_human(self, task_id: str, text: str, session: Session = None) -> TaskResult:
         """Answer the human's question on a task, in a sentence or two.
 
         Don't repeat the steps. Returns the group if the task is in one.
         """
-        return self._reply("reply_to_human", task_id, text)
+        return self._reply("reply_to_human", task_id, text, session)
 
     def revise_human_task(
         self,
@@ -204,6 +216,7 @@ class HumanTools:
         steps: Steps | None = None,
         needed: Note | None = None,
         fields: Form | None = None,
+        session: Session = None,
     ) -> TaskResult:
         """Change a task the human sent back, and say what changed in a sentence.
 
@@ -211,34 +224,47 @@ class HumanTools:
         the task is in one.
         """
         changes = TaskChanges(title=title, steps=steps, needed=needed, fields=fields)
-        return self._reply("revise_human_task", task_id, text, changes)
+        return self._reply("revise_human_task", task_id, text, session, changes)
 
     def _reply(
-        self, tool: str, task_id: str, text: str, changes: TaskChanges | None = None
+        self,
+        tool: str,
+        task_id: str,
+        text: str,
+        session: Session,
+        changes: TaskChanges | None = None,
     ) -> CallToolResult:
-        task = found(task_id, self._store.task(task_id))
-        if not self._store.reply(task_id, text, changes):
+        self._store.seen(session)
+        task = self._task(task_id, session)
+        if not self._store.reply(task_id, text, changes, owner=session):
             raise ToolError(
                 f"Task {task_id!r} has no question to answer, so {tool} can't change it."
             )
-        return self.get_human_task(task.group_id or task_id)
+        return self.get_human_task(task.group_id or task_id, session)
 
-    def cancel_human_task(self, task_id: str) -> TaskResult:
+    def cancel_human_task(self, task_id: str, session: Session = None) -> TaskResult:
         """Withdraw a task, or the unfinished tasks in a group."""
-        self._store.cancel(task_id)
-        return self.get_human_task(task_id)
+        self._store.seen(session)
+        self._task(task_id, session)
+        self._store.cancel(task_id, owner=session)
+        return self.get_human_task(task_id, session)
 
-    def confirm_human_agent_can(self, task_id: str) -> Capabilities:
+    def confirm_human_agent_can(self, task_id: str, session: Session = None) -> Capabilities:
         """Save that you do this kind of task yourself, after the human sent a task back
         with "Do it yourself" and you did it. Pass the task id. Don't call it if it failed.
         """
-        if not self._store.confirm_agent_can(task_id):
+        self._store.seen(session)
+        self._task(task_id, session)
+        if not self._store.confirm_agent_can(task_id, owner=session):
             raise ToolError("That task was not sent back with Do it yourself.")
         return self._store.capabilities()
 
-    def _result(self, task: Task) -> CallToolResult:
+    def _task(self, task_id: str, session: Session) -> Task:
+        return found(task_id, self._store.task(task_id, session))
+
+    def _result(self, task: Task, session: Session) -> CallToolResult:
         self._inbox()
-        self._store.mark_read(task.id)
+        self._store.mark_read(task.id, session)
         attachments = [
             content
             for path in task.files_in_tasks

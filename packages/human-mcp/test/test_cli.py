@@ -270,15 +270,16 @@ async def test_claude_hook_runs_stamp_only_on_the_stamped_tools(tools: HumanTool
         for tool in await create_server(tools).list_tools()
         if matcher.fullmatch(f"mcp__plugin_human-mcp_human__{tool.name}")
     } == set(STAMPED_TOOLS)
+    assert not matcher.fullmatch("mcp__other__get_human_task")
     hook = stamp["hooks"][0]
     assert [hook["command"], hook["args"][1]] == ["uvx", "stamp"]
 
 
-def test_stamp_leaves_tools_that_take_no_session_alone() -> None:
+def test_stamp_leaves_other_tools_alone() -> None:
     hook = {
         "session_id": "5e55i0n-id",
-        "tool_name": "mcp__plugin_human-mcp_human__get_human_task",
-        "tool_input": {"task_id": "abc"},
+        "tool_name": "mcp__github__get_issue",
+        "tool_input": {"issue": 1},
     }
 
     assert stamped(StampHook.model_validate(hook)) is None
@@ -345,7 +346,16 @@ def test_add_ons_learn_the_steering_text_and_which_tools_take_the_session() -> N
     assert add_on_details() == {
         "version": VERSION,
         "instructions": instructions(wakes=True),
-        "stamped_tools": ["list_human_capabilities", "request_human"],
+        "stamped_tools": [
+            "list_human_capabilities",
+            "request_human",
+            "get_human_task",
+            "wait_for_human",
+            "reply_to_human",
+            "revise_human_task",
+            "cancel_human_task",
+            "confirm_human_agent_can",
+        ],
         "wake_exit_code": WAKE_EXIT_CODE,
     }
 

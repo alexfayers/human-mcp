@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^mcp__plugin_human-mcp_human__(list_human_capabilities|request_human)$",
+        "matcher": "^mcp__plugin_human-mcp_human__(list_human_capabilities|request_human|get_human_task|wait_for_human|reply_to_human|revise_human_task|cancel_human_task|confirm_human_agent_can)$",
         "hooks": [
           {
             "type": "command",

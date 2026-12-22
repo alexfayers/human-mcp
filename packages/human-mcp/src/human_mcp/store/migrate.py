@@ -12,14 +12,16 @@ from sqlalchemy import (
     create_engine,
     event,
     inspect,
+    literal,
     select,
     table,
     type_coerce,
 )
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateTable
 
-from human_mcp.store.records import Record
+from human_mcp.store.records import Record, SessionRecord, TaskRecord
 
 RENAMED_OUTCOMES: dict[tuple[object, object], dict[str, str]] = {
     ("failed", None): {"status": "declined", "decline_kind": "cannot"},
@@ -46,16 +48,16 @@ def upgraded(row: dict[str, Any]) -> dict[str, Any]:
     return row | renamed
 
 
-def open_database(path: Path) -> sessionmaker[Session]:
+def open_database(path: Path, now: float) -> sessionmaker[Session]:
     engine = create_engine(f"sqlite:///{path}", connect_args={"check_same_thread": False})
     event.listen(engine, "connect", use_wal_and_foreign_keys)
     sessions = sessionmaker(engine, expire_on_commit=False)
     with sessions.begin() as session:
-        migrate(session)
+        migrate(session, now)
     return sessions
 
 
-def migrate(session: Session) -> None:
+def migrate(session: Session, now: float) -> None:
     connection = session.connection()
     stored = dict(session.execute(select(SQLITE_MASTER.c.name, SQLITE_MASTER.c.sql)).all())
     tables = Record.metadata.sorted_tables
@@ -79,6 +81,14 @@ def migrate(session: Session) -> None:
     for each in tables:
         if rows.get(each.name):
             session.execute(each.insert(), rows[each.name])
+    owners = select(TaskRecord.session, literal(now)).where(
+        TaskRecord.open, TaskRecord.session.is_not(None)
+    )
+    session.execute(
+        insert(SessionRecord)
+        .from_select([SessionRecord.id, SessionRecord.last_seen_at], owners.distinct())
+        .on_conflict_do_nothing()
+    )
 
 
 def columns(connection: Connection, table: Table) -> list[str]:

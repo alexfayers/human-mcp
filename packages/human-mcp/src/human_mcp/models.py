@@ -21,7 +21,16 @@ Author = Literal["human", "agent"]
 PrDoneWhen = Literal["ready", "reviewed"]
 PrUrl = Annotated[str, StringConstraints(pattern=r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$")]
 
-STAMPED_TOOLS = ("list_human_capabilities", "request_human")
+STAMPED_TOOLS = (
+    "list_human_capabilities",
+    "request_human",
+    "get_human_task",
+    "wait_for_human",
+    "reply_to_human",
+    "revise_human_task",
+    "cancel_human_task",
+    "confirm_human_agent_can",
+)
 MAX_STEPS = 3
 MAX_ITEMS = 10
 MAX_FIELDS = 6

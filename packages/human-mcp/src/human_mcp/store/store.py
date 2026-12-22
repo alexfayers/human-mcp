@@ -7,15 +7,13 @@ from typing import Any, Literal, NamedTuple
 
 import anyio
 from pydantic import TypeAdapter
-from sqlalchemy import ColumnElement, case, delete, func, or_, select, update
-from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy import ColumnElement, case, func, or_, select, text, update
 
 from human_mcp.models import (
     Alert,
     Answer,
     Author,
     Capabilities,
-    Capability,
     DeclineKind,
     FormField,
     InboxTask,
@@ -27,8 +25,10 @@ from human_mcp.models import (
     TaskRequest,
     capability_id,
 )
+from human_mcp.store.capabilities import CapabilityStore
 from human_mcp.store.files import Attachments, Upload, save_uploads
 from human_mcp.store.migrate import open_database
+from human_mcp.store.owners import ORPHANED_SECONDS, follows, orphans, owned_by, owns, touch
 from human_mcp.store.records import (
     GROUP_RANK,
     WITH_DETAILS,
@@ -45,7 +45,6 @@ from human_mcp.store.records import (
 
 SECONDS_PER_HOUR = 3600
 FORM = TypeAdapter(list[FormField])
-ORPHANED_SECONDS = 5 * 60
 PROGRESS_SECONDS = 15
 WaitProgress = Callable[[float], Awaitable[None]]
 RECENT_SECONDS = 24 * SECONDS_PER_HOUR
@@ -58,7 +57,7 @@ class WatchedPr(NamedTuple):
     created_at: float
 
 
-class Store:
+class Store(CapabilityStore):
     def __init__(
         self,
         data_dir: Path,
@@ -72,18 +71,25 @@ class Store:
         self._sleep = sleep
         self._poll_seconds = poll_seconds
         self._files = data_dir / "files"
-        self._sessions = open_database(data_dir / "human.db")
+        self._sessions = open_database(data_dir / "human.db", clock())
 
-    def claim_orphans(self, cwd: str | None, session: str, session_label: str | None) -> None:
-        task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
-        orphans = select(task_or_group).where(
-            TaskRecord.human == self.human,
-            TaskRecord.cwd == cwd,
-            TaskRecord.open,
-            TaskRecord.session.is_distinct_from(session),
-            TaskRecord.orphaned(self._clock() - ORPHANED_SECONDS),
-        )
-        self._update(task_or_group.in_(orphans), session=session, session_label=session_label)
+    def seen(self, session: str | None) -> None:
+        if session:
+            with self._sessions.begin() as db:
+                touch(db, session, self._clock())
+
+    def claim_orphans(self, cwd: str | None, session: str, session_label: str | None) -> set[str]:
+        now = self._clock()
+        with self._sessions.begin() as db:
+            settle(db, now)
+            touch(db, session, now)
+            claimed = set(db.scalars(orphans(self.human, cwd, session, now).distinct()))
+            db.execute(
+                update(TaskRecord)
+                .where(func.coalesce(TaskRecord.group_id, TaskRecord.id).in_(claimed))
+                .values(session=session, session_label=session_label)
+            )
+        return claimed
 
     def capabilities(self, cwd: str | None = None, session: str | None = None) -> Capabilities:
         return Capabilities(
@@ -93,39 +99,6 @@ class Store:
             agent_can=self._capabilities(can=False, agent_can=True),
             pending=self._pending(cwd, session),
         )
-
-    def save_capability(self, summary: str, *, can: bool, agent_can: bool = False) -> None:
-        upsert = insert(CapabilityRecord).values(
-            id=capability_id(summary),
-            human=self.human,
-            summary=summary,
-            can=can,
-            agent_can=agent_can,
-            created_at=self._clock(),
-        )
-        with self._sessions.begin() as session:
-            session.execute(
-                upsert.on_conflict_do_update(
-                    index_elements=[CapabilityRecord.id],
-                    set_={
-                        "summary": upsert.excluded.summary,
-                        "can": upsert.excluded.can,
-                        "agent_can": upsert.excluded.agent_can,
-                    },
-                )
-            )
-
-    def update_capability(self, capability_id: str, **changes: str | list[str]) -> None:
-        with self._sessions.begin() as session:
-            session.execute(
-                update(CapabilityRecord)
-                .where(CapabilityRecord.id == capability_id)
-                .values(**changes)
-            )
-
-    def remove_capability(self, capability_id: str) -> None:
-        with self._sessions.begin() as session:
-            session.execute(delete(CapabilityRecord).where(CapabilityRecord.id == capability_id))
 
     def remember(self, task_id: str) -> None:
         with self._sessions.begin() as session:
@@ -138,13 +111,14 @@ class Store:
         if task:
             self.save_capability(task.capability, can=task.status == "done")
 
-    def confirm_agent_can(self, task_id: str) -> bool:
+    def confirm_agent_can(self, task_id: str, owner: str | None = None) -> bool:
         with self._sessions.begin() as session:
             task = session.scalar(
                 select(TaskRecord).where(
                     TaskRecord.id == task_id,
                     TaskRecord.human == self.human,
                     TaskRecord.decline_kind == "agent_can",
+                    owned_by(task_id, owner),
                 )
             )
         if task:
@@ -154,6 +128,8 @@ class Store:
     def request(self, request: TaskRequest, ttl_hours: float) -> str:
         task = self._record(request, ttl_hours)
         with self._sessions.begin() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            follows(session, request)
             session.add(task)
         return task.id
 
@@ -163,6 +139,8 @@ class Store:
         tasks = [self._record(request, ttl_hours) for request in requests]
         group_id = secrets.token_urlsafe(16)
         with self._sessions.begin() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            follows(session, requests[0])
             session.add(GroupRecord(id=group_id, title=title, as_answered=as_answered, tasks=tasks))
         return group_id, [task.id for task in tasks]
 
@@ -254,9 +232,11 @@ class Store:
     def close_by_pr(self, task_id: str, status: Literal["done", "cancelled"], text: str) -> bool:
         return self._close(task_id, status, f"Closed by itself: {text}")
 
-    def task(self, task_id: str) -> Task | None:
+    def task(self, task_id: str, owner: str | None = None) -> Task | None:
         with self._sessions.begin() as session:
             settle(session, self._clock())
+            if not owns(session, task_id, owner):
+                return None
             return load_task(session, task_id, Attachments(self._files))
 
     def form(self, task_id: str) -> tuple[list[FormField], str]:
@@ -266,8 +246,9 @@ class Store:
             ).first()
         return ([], "") if row is None else (FORM.validate_python(row.fields), row.needed)
 
-    def mark_read(self, task_id: str) -> None:
-        self._update(task_or_member(task_id), agent_read_at=self._clock(), settling=False)
+    def mark_read(self, task_id: str, owner: str | None = None) -> None:
+        mine = task_or_member(task_id) & owned_by(task_id, owner)
+        self._update(mine, agent_read_at=self._clock(), settling=False)
 
     def unread(self, task_id: str) -> bool:
         with self._sessions.begin() as session:
@@ -275,17 +256,23 @@ class Store:
             return any(task.unread for task in tasks)
 
     async def wait_until_needs_agent(
-        self, task_id: str, seconds: float, progress: WaitProgress | None = None
+        self,
+        task_id: str,
+        seconds: float,
+        progress: WaitProgress | None = None,
+        owner: str | None = None,
     ) -> Task | None:
         start = tick = self._clock()
-        self._update(task_or_member(task_id), last_waited_at=start, settling=False)
-        while (task := self.task(task_id)) and not task.needs_agent:
+        mine = task_or_member(task_id) & owned_by(task_id, owner)
+        if not self._update(mine, last_waited_at=start, settling=False):
+            return None
+        while (task := self.task(task_id, owner)) and not task.needs_agent:
             now = self._clock()
             if now >= start + seconds:
                 break
             if now >= tick + PROGRESS_SECONDS:
                 tick = now
-                self._update(task_or_member(task_id), last_waited_at=now, settling=False)
+                self._update(mine, last_waited_at=now, settling=False)
                 if progress:
                     await progress(now - start)
             await self._sleep(
@@ -312,15 +299,27 @@ class Store:
     def decline(self, task_id: str, kind: DeclineKind, reason: str) -> bool:
         return self._close(task_id, "declined", reason, kind)
 
-    def cancel(self, task_id: str) -> bool:
-        return self._close(task_id, "cancelled", None, read=True)
+    def cancel(self, task_id: str, owner: str | None = None) -> bool:
+        return self._close(task_id, "cancelled", None, read=True, owner=owner)
 
     def ask(self, task_id: str, question: str) -> bool:
         return self._talk(task_id, "human", question, before="pending", after="needs_info")
 
-    def reply(self, task_id: str, answer: str, changes: TaskChanges | None = None) -> bool:
+    def reply(
+        self,
+        task_id: str,
+        answer: str,
+        changes: TaskChanges | None = None,
+        owner: str | None = None,
+    ) -> bool:
         return self._talk(
-            task_id, "agent", answer, before="needs_info", after="pending", changes=changes
+            task_id,
+            "agent",
+            answer,
+            before="needs_info",
+            after="pending",
+            changes=changes,
+            owner=owner,
         )
 
     def _talk(
@@ -332,12 +331,17 @@ class Store:
         before: Status,
         after: Status,
         changes: TaskChanges | None = None,
+        owner: str | None = None,
     ) -> bool:
         now = self._clock()
         with self._sessions.begin() as session:
             settle(session, self._clock())
             task = session.scalar(
-                select(TaskRecord).where(TaskRecord.id == task_id, TaskRecord.status == before)
+                select(TaskRecord).where(
+                    TaskRecord.id == task_id,
+                    TaskRecord.status == before,
+                    owned_by(task_id, owner),
+                )
             )
             if task:
                 if changes:
@@ -358,19 +362,6 @@ class Store:
             updated_at=now,
             expires_at=now + ttl_hours * SECONDS_PER_HOUR,
         )
-
-    def _capabilities(self, *, can: bool, agent_can: bool = False) -> list[Capability]:
-        with self._sessions.begin() as session:
-            capabilities = session.scalars(
-                select(CapabilityRecord)
-                .where(
-                    CapabilityRecord.human == self.human,
-                    CapabilityRecord.can == can,
-                    CapabilityRecord.agent_can == agent_can,
-                )
-                .order_by(CapabilityRecord.id)
-            )
-            return [Capability.model_validate(each, from_attributes=True) for each in capabilities]
 
     def _pending(self, cwd: str | None, session_id: str | None) -> list[Pending]:
         task_or_group = func.coalesce(TaskRecord.group_id, TaskRecord.id)
@@ -403,10 +394,11 @@ class Store:
         answers: dict[str, Answer] | None = None,
         *,
         read: bool = False,
+        owner: str | None = None,
     ) -> bool:
         now = self._clock()
         return self._update(
-            task_or_member(task_id) & TaskRecord.open,
+            task_or_member(task_id) & TaskRecord.open & owned_by(task_id, owner),
             status=status,
             result_text=result_text,
             decline_kind=decline_kind,
