@@ -3,7 +3,7 @@
     "human": {
       "command": "uvx",
       "args": [
-        "human-mcp@0.3.0",
+        "human-mcp@1.0.0",
         "stdio"
       ],
       "env": {
