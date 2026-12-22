@@ -32,7 +32,7 @@ from human_mcp.config import (
     save_settings,
 )
 from human_mcp.models import STAMPED_TOOLS, Alert
-from human_mcp.version import VERSION
+from human_mcp.version import VERSION, VERSION_PATH
 
 if TYPE_CHECKING:
     import uvicorn
@@ -49,7 +49,6 @@ SHUTDOWN_GRACE_SECONDS = 1
 FETCH_TIMEOUT_SECONDS = MAX_AGENT_WAIT_SECONDS * 2
 RETRY_SECONDS = 5
 WAKE_EXIT_CODE = 2
-CONNECT_PROBE_TASK = "connect"
 
 Fetch = Callable[[str], Mapping[str, object]]
 Ended = Callable[[], bool]
@@ -315,14 +314,19 @@ def connect(url: str, token: str | None, path: Path | None = None) -> None:
             raise SystemExit("No token given.")
         if not healthy(config):
             raise SystemExit(f"No human-mcp server answers at {config.client_url}/health.")
-        probe = AGENT_TASK_PATH.format(task_id=CONNECT_PROBE_TASK)
+        not_human_mcp = f"{config.client_url} is not a human-mcp server."
         try:
-            fetch_json(f"{config.client_url}{probe}", config.token_value)
+            details = fetch_json(f"{config.client_url}{VERSION_PATH}", config.token_value)
         except HTTPError as error:
-            if error.code != HTTPStatus.NOT_FOUND:
-                raise SystemExit(f"{config.client_url} refused the token: {error}") from None
-        except (OSError, ValueError) as error:
+            if error.code == HTTPStatus.NOT_FOUND:
+                raise SystemExit(not_human_mcp) from None
+            raise SystemExit(f"{config.client_url} refused the token: {error}") from None
+        except ValueError:
+            raise SystemExit(not_human_mcp) from None
+        except OSError as error:
             raise SystemExit(f"Could not check the token at {config.client_url}: {error}") from None
+        if not isinstance(details, dict) or not isinstance(details.get("api_version"), int):
+            raise SystemExit(not_human_mcp)
         save_settings({"server_url": config.client_url, "token": str(config.token_value)}, path)
     except ConfigError as error:
         raise SystemExit(str(error)) from None

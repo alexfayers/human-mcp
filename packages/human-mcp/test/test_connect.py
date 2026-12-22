@@ -1,4 +1,6 @@
+import http.server
 import stat
+import threading
 import tomllib
 from pathlib import Path
 
@@ -6,6 +8,7 @@ import pytest
 from conftest import TOKEN
 
 from human_mcp.cli import connect
+from human_mcp.config import HOST
 
 
 def test_connect_saves_the_server_and_token_privately_beside_other_settings(
@@ -58,4 +61,29 @@ def test_connect_refuses_plain_http_beyond_loopback(tmp_path: Path) -> None:
     path = tmp_path / "config.toml"
     with pytest.raises(SystemExit, match="https"):
         connect("http://inbox.example.com", TOKEN, path)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("body", [b"", b"<html></html>", b'{"api_version": "x"}'])
+def test_connect_saves_nothing_when_the_server_is_not_human_mcp(
+    body: bytes, tmp_path: Path
+) -> None:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200 if self.path == "/health" else 404)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer((HOST, 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    path = tmp_path / "config.toml"
+    try:
+        with pytest.raises(SystemExit, match="not a human-mcp server"):
+            connect(f"http://{HOST}:{server.server_port}", TOKEN, path)
+    finally:
+        server.shutdown()
+        server.server_close()
     assert not path.exists()
