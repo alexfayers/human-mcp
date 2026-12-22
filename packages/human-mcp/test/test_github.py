@@ -222,7 +222,7 @@ async def test_card_says_the_task_closes_by_itself(agent: Agent, client: TestCli
 
     page = client.get("/").text
 
-    assert f'Closes by itself once you mark it ready: <a href="{PR}">' in page
+    assert f'Closes by itself once you mark it ready: <a href="{PR}" class="agent-link"' in page
 
 
 async def test_inbox_daemon_watches_the_prs(store: Store, agent: Agent) -> None:

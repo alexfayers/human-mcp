@@ -109,7 +109,7 @@ def test_remote_makes_a_private_token_once_and_reuses_it(
     saved = container / "data" / "token"
     assert saved.read_text() == token
     assert stat.S_IMODE(saved.stat().st_mode) == 0o600
-    assert token in capsys.readouterr().err
+    assert token not in capsys.readouterr().err
 
     assert load_config(container / "missing.toml", create_token=True).token_value == token
     assert token not in capsys.readouterr().err

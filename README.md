@@ -142,6 +142,8 @@ uvx human-mcp@0.3.0 connect https://inbox.example.com
 ```
 <!-- x-release-please-end -->
 
+`connect` asks for the token. To skip the prompt, set `HUMAN_MCP_TOKEN` instead.
+
 Or connect Claude Code without the plugin:
 
 ```sh

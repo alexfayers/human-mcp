@@ -702,7 +702,8 @@ async def test_links_in_task_text_open_in_a_new_tab(client: TestClient, agent: A
     page = client.get("/").text
 
     assert (
-        '<a href="https://example.test/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">'
+        '<a href="https://example.test/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer"'
+        ' class="agent-link" title="Link written by the agent">'
         "https://example.test/a?b=1&amp;c=2</a>." in page
     )
     assert "<pre>curl https://example.test/raw</pre>" in page

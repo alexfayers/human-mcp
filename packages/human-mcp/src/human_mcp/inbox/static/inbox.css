@@ -173,3 +173,4 @@ textarea { font-size: .875rem; line-height: 1.25; border-radius: 8px; }
 :root .field select { background-color: var(--page); height: auto; padding-block: .5rem; }
 .add-capability input { flex: 1; background: var(--card); }
 .add-capability button { background: var(--soft); font-weight: 500; }
+.agent-link::after { content: " (from agent)"; color: var(--muted); font-size: .75rem; }

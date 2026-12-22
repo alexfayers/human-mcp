@@ -32,7 +32,7 @@ from human_mcp.config import (
     save_settings,
 )
 from human_mcp.models import STAMPED_TOOLS, Alert
-from human_mcp.version import VERSION
+from human_mcp.version import VERSION, VERSION_PATH
 
 if TYPE_CHECKING:
     import uvicorn
@@ -49,7 +49,6 @@ SHUTDOWN_GRACE_SECONDS = 1
 FETCH_TIMEOUT_SECONDS = MAX_AGENT_WAIT_SECONDS * 2
 RETRY_SECONDS = 5
 WAKE_EXIT_CODE = 2
-CONNECT_PROBE_TASK = "connect"
 
 Fetch = Callable[[str], Mapping[str, object]]
 Ended = Callable[[], bool]
@@ -84,6 +83,12 @@ def fill(value: Any, title: str, url: str) -> Any:
     return value
 
 
+def plain_text(text: str) -> str:
+    cleaned = "".join(" " if character.isspace() else character for character in text)
+    cleaned = "".join(character for character in cleaned if character.isprintable())
+    return f" {cleaned}" if cleaned.startswith("-") else cleaned
+
+
 def command_notifier(
     config: Callable[[], Config] = load_config, run: Callable[[list[str]], object] = run_detached
 ) -> Notify:
@@ -91,7 +96,7 @@ def command_notifier(
         settings = config()
         if command := settings.notify_command:
             url = settings.task_url(alert.task_id)
-            run(fill(command, alert.title, url))
+            run(fill(command, plain_text(alert.title), url))
 
     return notify
 
@@ -308,22 +313,28 @@ def stdio(config: Config) -> None:
 
 def connect(url: str, token: str | None, path: Path | None = None) -> None:
     try:
-        config = Config.model_validate(
-            {"server_url": url, "token": token or getpass.getpass("Token: ")}
-        )
+        token = token or os.environ.get("HUMAN_MCP_TOKEN") or getpass.getpass("Token: ")
+        config = Config.model_validate({"server_url": url, "token": token})
         if config.token_value is None:
             raise SystemExit("No token given.")
         if not healthy(config):
             raise SystemExit(f"No human-mcp server answers at {config.client_url}/health.")
-        probe = AGENT_TASK_PATH.format(task_id=CONNECT_PROBE_TASK)
+        not_human_mcp = f"{config.client_url} is not a human-mcp server."
         try:
-            fetch_json(f"{config.client_url}{probe}", config.token_value)
+            details = fetch_json(f"{config.client_url}{VERSION_PATH}", config.token_value)
         except HTTPError as error:
-            if error.code != HTTPStatus.NOT_FOUND:
-                raise SystemExit(f"{config.client_url} refused the token: {error}") from None
-        except (OSError, ValueError) as error:
+            if error.code == HTTPStatus.NOT_FOUND:
+                raise SystemExit(not_human_mcp) from None
+            raise SystemExit(f"{config.client_url} refused the token: {error}") from None
+        except ValueError:
+            raise SystemExit(not_human_mcp) from None
+        except OSError as error:
             raise SystemExit(f"Could not check the token at {config.client_url}: {error}") from None
+        if not isinstance(details, dict) or not isinstance(details.get("api_version"), int):
+            raise SystemExit(not_human_mcp)
         save_settings({"server_url": config.client_url, "token": str(config.token_value)}, path)
+    except EOFError:
+        raise SystemExit("No token given.") from None
     except ConfigError as error:
         raise SystemExit(str(error)) from None
     except ValidationError as error:
@@ -405,12 +416,11 @@ def main() -> None:
         commands.add_parser(name, help=summary)
     connecting = commands.choices["connect"]
     connecting.add_argument("url", help="address of the server, such as https://inbox.example.com")
-    connecting.add_argument("--token", help="the server's token, asked for when left out")
     args = parser.parse_args()
     name = args.command
     command, _ = COMMANDS[name]
     if name == "connect":
-        return command(args.url, args.token)
+        return command(args.url, None)
     if name in CONFIGLESS_COMMANDS:
         return command()
     try:

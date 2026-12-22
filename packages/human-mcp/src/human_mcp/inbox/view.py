@@ -41,7 +41,10 @@ SECRETS = re.compile(
 )
 
 URL = re.compile(r"https?://[^\s<>\"'`]*[^\s<>\"'`.,;:!?)\]]")
-LINK = Markup('<a href="{0}" target="_blank" rel="noopener noreferrer">{0}</a>')
+LINK = Markup(
+    '<a href="{0}" target="_blank" rel="noopener noreferrer" class="agent-link"'
+    ' title="Link written by the agent">{0}</a>'
+)
 
 Part = tuple[str, bool]
 
