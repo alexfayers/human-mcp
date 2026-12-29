@@ -255,17 +255,13 @@ async def test_the_old_i_dont_care_action_is_gone(client: TestClient, agent: Age
     assert reply(client, await agent.request(), "dont_care") == 400
 
 
-async def test_cannot_needs_a_second_click_and_ask_opens_a_dialog(
-    client: TestClient, agent: Agent
-) -> None:
+async def test_cannot_needs_a_second_click(client: TestClient, agent: Agent) -> None:
     await agent.request()
 
     page = client.get("/").text
 
     assert "data-confirm=" in page
     assert "I don't care" not in page
-    assert "<dialog" in page
-    assert 'name="question"' in page
 
 
 async def test_human_can_skip_a_task_for_now_without_a_reason(
@@ -362,9 +358,9 @@ async def test_human_and_agent_talk_before_the_task_is_done(
 
     page = client.get("/").text
     assert asked["status"] == "needs_info"
-    assert '<li class="human">Which region?</li><li class="agent">Ireland</li>' in page
+    assert re.search(r'Which region\?<span.*?</li><li class="agent">Ireland</li>', page)
     assert "The agent answered" in page
-    assert "Ask for more info" in page
+    assert "<fieldset>" in page
     assert '<a href="#capabilities">Capabilities</a>' in page
     assert "Send to agent" not in page
 
@@ -384,8 +380,8 @@ async def test_agent_changes_the_task_the_human_sent_back(client: TestClient, ag
     page = client.get("/").text
     assert (revised["id"], revised["status"]) == (task_id, "pending")
     assert "Is the error rate under 1%?" in page and 'name="field:loads"' in page
-    assert (
-        '<li class="human">Make it a yes or no</li><li class="agent">Now a yes or no</li>' in page
+    assert re.search(
+        r'Make it a yes or no<span.*?</li><li class="agent">Now a yes or no</li>', page
     )
     assert await agent.refused("revise_human_task", task_id=task_id, text="Again")
 
@@ -401,6 +397,37 @@ async def test_inbox_shows_when_the_agent_has_read_the_question(
 
     assert "The agent must read your question" in unread
     assert "The agent has your question and will answer" in client.get("/").text
+
+
+async def test_inbox_marks_each_question_the_agent_has_seen(
+    client: TestClient, agent: Agent, clock: Clock
+) -> None:
+    task_id = await agent.request()
+    reply(client, task_id, "ask", question="Which region?")
+    await agent("reply_to_human", task_id=task_id, text="Ireland")
+    clock.now += 1
+    reply(client, task_id, "ask", question="Which account?")
+
+    def receipts() -> list[str]:
+        return re.findall(r'<span class="receipt">(\w+)</span>', client.get("/").text)
+
+    assert receipts() == ["Seen", "Sent"]
+    await agent("get_human_task", task_id=task_id)
+    assert receipts() == ["Seen", "Seen"]
+
+
+async def test_chat_button_bounces_until_a_chat_is_first_opened(store: Store, agent: Agent) -> None:
+    client = TestClient(create_app(store), base_url="http://127.0.0.1")
+    await agent.request()
+    await agent.request()
+    before = client.get("/").text
+
+    client.post("/chat-opened")
+
+    restarted = TestClient(create_app(store), base_url="http://127.0.0.1")
+    assert before.count("dots bouncing") == 2
+    assert "dots bouncing" not in client.get("/").text
+    assert "dots bouncing" in restarted.get("/").text
 
 
 async def test_agent_sees_an_attached_screenshot(client: TestClient, agent: Agent) -> None:

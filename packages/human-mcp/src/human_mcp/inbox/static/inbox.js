@@ -4,7 +4,7 @@ const seen = new Set();
 let firstLoad = true;
 let leaving;
 
-Idiomorph.defaults.callbacks.beforeNodeMorphed = (node) => !node.matches?.("input, textarea, select, dialog[open], [data-armed]");
+Idiomorph.defaults.callbacks.beforeNodeMorphed = (node) => !node.matches?.("input, textarea, select, [data-armed]");
 
 function flash(button, label, outcome) {
   button.textContent = label;
@@ -48,12 +48,6 @@ document.addEventListener("click", (event) => {
   disarm = setTimeout(reset, CONFIRM_MS);
 });
 
-document.addEventListener("click", (event) => {
-  const task = event.target.closest(".task");
-  if (event.target.closest(".ask")) task.querySelector("dialog").showModal();
-  if (event.target.closest(".cancel")) event.target.closest("dialog").close();
-});
-
 document.addEventListener("change", ({ target }) => {
   if (target.type !== "file") return;
   const label = target.previousElementSibling;
@@ -67,10 +61,9 @@ document.addEventListener("htmx:beforeRequest", ({ detail }) => {
 
 document.addEventListener("htmx:afterRequest", ({ detail }) => {
   if (detail.successful && leaving?.next && !leaving.task.isConnected) location.replace(`#${leaving.next}`);
-  const error = detail.elt.closest(".task")?.querySelector(".error");
+  const error = detail.elt.closest(".task form")?.querySelector(".error");
   if (error) error.textContent = detail.successful ? "" : detail.xhr.responseText || "Not sent.";
   if (detail.successful && detail.target.id === "inbox") detail.elt.closest("form")?.reset();
-  if (detail.successful) detail.elt.closest("form")?.querySelector("dialog")?.close();
 });
 
 function announce() {
