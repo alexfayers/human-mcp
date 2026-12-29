@@ -745,6 +745,24 @@ async def test_links_in_task_text_open_in_a_new_tab(client: TestClient, agent: A
     assert "<pre>curl https://example.test/raw</pre>" in page
 
 
+async def test_markdown_links_show_their_label_and_real_host(
+    client: TestClient, agent: Agent
+) -> None:
+    await agent.request(
+        steps="1. Open the [`new` <docs>](https://example.com/docs_(v2)?a=b).",
+        why="[https://example.com](https://example.com@example.org/x)",
+    )
+
+    page = client.get("/").text
+
+    assert (
+        'Open the <a href="https://example.com/docs_(v2)?a=b" target="_blank"'
+        ' rel="noopener noreferrer" class="agent-link" title="Link written by the agent"'
+        ' data-host="example.com"><code>new</code> &lt;docs&gt;</a>.' in page
+    )
+    assert ">https://example.com](https://example.com@example.org/x</a>)" in page
+
+
 async def test_only_web_links_are_linked_and_the_rest_stays_escaped(
     client: TestClient, agent: Agent
 ) -> None:

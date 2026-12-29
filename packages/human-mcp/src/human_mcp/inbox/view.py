@@ -42,12 +42,20 @@ SECRETS = re.compile(
 
 URL = re.compile(r"https?://[^\s<>\"'`]*[^\s<>\"'`.,;:!?)\]]")
 LINK = Markup(
-    '<a href="{0}" target="_blank" rel="noopener noreferrer" class="agent-link"'
-    ' title="Link written by the agent">{0}</a>'
+    '<a href="{href}" target="_blank" rel="noopener noreferrer" class="agent-link"'
+    ' title="Link written by the agent"{host}>{label}</a>'
+)
+CODE = re.compile(r"(?<!`)`[^`\n]+`(?!`)")
+# The host is strict (no user info or backslashes), so the one shown is the one opened.
+MARKDOWN_LINK = re.compile(
+    r"\[(?P<label>[^\[\]\n]+)\]"
+    r"\((?P<href>https?://(?P<host>[A-Za-z0-9.-]+(?::\d+)?)"
+    r"""(?:[/?#](?:[^\s<>"'`()]|\([^\s<>"'`()]*\))*)?)\)"""
 )
 INLINE = re.compile(
-    r"(?<!`)`[^`\n]+`(?!`)"
+    rf"{CODE.pattern}"
     r"|(?<![\w*/.])\*\*(?=[^\s*/])(?:`[^`\n]*`|[^`\n])+?(?<=[^\s/])\*\*(?![\w*/])"
+    rf"|{MARKDOWN_LINK.pattern}"
     rf"|{URL.pattern}"
 )
 
@@ -71,12 +79,25 @@ def matched_parts(pattern: re.Pattern[str], text: str, group: int | str = 0) -> 
     return [part for part in [*parts, (text[end:], False)] if part[0]]
 
 
+def code(part: str) -> Markup:
+    return Markup("<code>{}</code>").format(part[1:-1])
+
+
+def markdown_link(link: re.Match[str]) -> Markup:
+    parts = matched_parts(CODE, link["label"])
+    label = Markup().join(code(part) if match else escape(part) for part, match in parts)
+    host = Markup(' data-host="{}"').format(link["host"])
+    return LINK.format(href=link["href"], host=host, label=label)
+
+
 def inline(part: str) -> Markup:
     if part.startswith("`"):
-        return Markup("<code>{}</code>").format(part[1:-1])
+        return code(part)
     if part.startswith("**"):
         return Markup("<strong>{}</strong>").format(formatted(part[2:-2]))
-    return LINK.format(part)
+    if link := MARKDOWN_LINK.fullmatch(part):
+        return markdown_link(link)
+    return LINK.format(href=part, host="", label=part)
 
 
 def formatted(text: str) -> Markup:
