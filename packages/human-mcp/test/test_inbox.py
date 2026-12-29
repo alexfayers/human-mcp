@@ -730,6 +730,19 @@ async def test_only_web_links_are_linked_and_the_rest_stays_escaped(
     assert '<a href="https://example.test/"' in page
 
 
+async def test_inline_markdown_is_formatted_and_stays_escaped(
+    client: TestClient, agent: Agent
+) -> None:
+    await agent.request(why="**Never run `<b> https://example.test/x`** in src/**/*.ts or lib/**")
+
+    page = client.get("/").text
+
+    assert (
+        "<strong>Never run <code>&lt;b&gt; https://example.test/x</code></strong>"
+        " in src/**/*.ts or lib/**" in page
+    )
+
+
 async def test_inbox_keeps_tasks_no_agent_is_waiting_on(
     client: TestClient, agent: Agent, clock: Clock
 ) -> None:
