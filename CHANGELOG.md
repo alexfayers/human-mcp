@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.0.0](https://github.com/alexfayers/human-mcp/compare/v0.3.0...v1.0.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* harden connect, notify commands and agent links ([#22](https://github.com/alexfayers/human-mcp/issues/22))
+
+### Features
+
+* bind each task to the session that filed it ([#23](https://github.com/alexfayers/human-mcp/issues/23)) ([401df47](https://github.com/alexfayers/human-mcp/commit/401df47693d9452e767a6d59061f78cc039a7b35))
+* check the server's API version from the relay ([#15](https://github.com/alexfayers/human-mcp/issues/15)) ([d43fda2](https://github.com/alexfayers/human-mcp/commit/d43fda28fd186ac22ded70c1979869b64b5016bc))
+* confirm destructive inbox replies ([#14](https://github.com/alexfayers/human-mcp/issues/14)) ([66d7bce](https://github.com/alexfayers/human-mcp/commit/66d7bce92948ce02d01455e37e4d190d5714d3ff))
+* let a task attach a local script file ([#34](https://github.com/alexfayers/human-mcp/issues/34)) ([c3a8758](https://github.com/alexfayers/human-mcp/commit/c3a87588663fcb604a9335cf0d96f7e0f360cc35))
+* let task steps hold a long script ([#32](https://github.com/alexfayers/human-mcp/issues/32)) ([a68a314](https://github.com/alexfayers/human-mcp/commit/a68a314f725210287b1a942d1031d1ed91ad2f90))
+* render inline code and bold in the inbox ([#33](https://github.com/alexfayers/human-mcp/issues/33)) ([3688dc0](https://github.com/alexfayers/human-mcp/commit/3688dc022b4e3ab434bbce986bd2d0ce4c5fe5b1))
+* show the ask-more-info messages as a chat beside the task ([#37](https://github.com/alexfayers/human-mcp/issues/37)) ([#38](https://github.com/alexfayers/human-mcp/issues/38)) ([da97d22](https://github.com/alexfayers/human-mcp/commit/da97d22ebe7293cb33565c00631ebd89b583b0d0))
+* tell agents when a newer release is out ([#36](https://github.com/alexfayers/human-mcp/issues/36)) ([76d7c60](https://github.com/alexfayers/human-mcp/commit/76d7c60b6fbc1e183fe37ee77ffce9ce4980a3d5))
+
+
+### Bug Fixes
+
+* harden connect, notify commands and agent links ([#22](https://github.com/alexfayers/human-mcp/issues/22)) ([251747e](https://github.com/alexfayers/human-mcp/commit/251747eed7422155a954e9382876b62a5265b119))
+* harden the relay, hooks and inbox ([#17](https://github.com/alexfayers/human-mcp/issues/17)) ([713834f](https://github.com/alexfayers/human-mcp/commit/713834f053a6a7a64340f5f55c1eb64a4145ac4a))
+* keep tool calls working after the server adds result fields ([#40](https://github.com/alexfayers/human-mcp/issues/40)) ([420d866](https://github.com/alexfayers/human-mcp/commit/420d866e1cf53e4c60fd83e56892d693738a59ac))
+* match the stop asking button height to Done ([#26](https://github.com/alexfayers/human-mcp/issues/26)) ([38bc0ea](https://github.com/alexfayers/human-mcp/commit/38bc0ea37782b44eec64727beb654471904f1f84))
+* reconnect the relay after the server restarts ([#16](https://github.com/alexfayers/human-mcp/issues/16)) ([71f5b2e](https://github.com/alexfayers/human-mcp/commit/71f5b2edfad22d33b3410fa6dbf1c3c847afe232))
+* reject slug capability names ([#31](https://github.com/alexfayers/human-mcp/issues/31)) ([db6e955](https://github.com/alexfayers/human-mcp/commit/db6e9556a92ac1dc6fd77b3f7a288d456fe404b6))
+* render markdown links in inbox tasks ([#39](https://github.com/alexfayers/human-mcp/issues/39)) ([40706b6](https://github.com/alexfayers/human-mcp/commit/40706b6775a2fe699980ef6833323cfc1910f6c5))
+* show existing data when the human name changes ([#30](https://github.com/alexfayers/human-mcp/issues/30)) ([65ade2f](https://github.com/alexfayers/human-mcp/commit/65ade2f2cedb5fb5888f86e204550d2baadcd456))
+* style the stop asking confirm as a button ([#25](https://github.com/alexfayers/human-mcp/issues/25)) ([b64a030](https://github.com/alexfayers/human-mcp/commit/b64a03037ce44761970359829b797f646846ef94))
+* tighten the inbox origin check, webhooks and container ([#21](https://github.com/alexfayers/human-mcp/issues/21)) ([42691fe](https://github.com/alexfayers/human-mcp/commit/42691fe4f01c4b39b2fc2aa13d61362bd88b4834))
+* version the inbox static links ([#18](https://github.com/alexfayers/human-mcp/issues/18)) ([7f8ee58](https://github.com/alexfayers/human-mcp/commit/7f8ee589c51393869227d8a26089cdc9bbfa7d3b))
+
 ## [0.3.0](https://github.com/alexfayers/human-mcp/compare/v0.2.0...v0.3.0) (2026-12-21)
 
 
