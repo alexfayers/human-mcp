@@ -138,6 +138,14 @@ class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class Result(Model):
+    """A tool result, whose schema accepts fields it does not list."""
+
+    model_config = ConfigDict(
+        json_schema_extra=lambda schema: schema.pop("additionalProperties", None)
+    )
+
+
 class Question(Model):
     name: Words
     label: Label
@@ -217,7 +225,7 @@ def capability_id(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
-class Capability(Model):
+class Capability(Result):
     id: str
     summary: str
     notes: str = ""
@@ -235,14 +243,14 @@ def list_token(capabilities: dict[str, Any]) -> str:
     return hashlib.sha256(listed).hexdigest()[:16]
 
 
-class Pending(Model):
+class Pending(Result):
     id: str
     title: str
     status: OpenStatus
     orphaned: bool = False
 
 
-class Capabilities(Model):
+class Capabilities(Result):
     human: str
     can: list[Capability]
     cannot: list[Capability]
@@ -287,12 +295,12 @@ class TaskChanges(Model):
     fields: list[FormField] | None = None
 
 
-class Message(Model):
+class Message(Result):
     author: Author
     text: str
 
 
-class Task(Model):
+class Task(Result):
     id: str
     title: str
     status: Status
@@ -334,7 +342,7 @@ class Alert(Model):
     task_id: str
 
 
-class Receipt(Model):
+class Receipt(Result):
     id: str
     status: Status
     needs_agent: bool

@@ -13,7 +13,8 @@ import uvicorn
 from conftest import TASK, TOKEN
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
-from mcp.types import CallToolResult, ListToolsResult, Tool
+from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolRequest, CallToolResult, ListToolsResult, Tool
 from starlette.testclient import TestClient
 
 from human_mcp import proxy
@@ -43,6 +44,27 @@ async def test_stdio_forwards_the_tools_to_the_remote_server_without_a_local_inb
     assert not capabilities.is_error
     assert steering == instructions(wakes=True)
     assert not (tmp_path / "local").exists()
+
+
+async def test_relay_passes_on_results_after_the_server_changes_its_schema(
+    server_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    list_tools = MCPServer.list_tools
+
+    async def list_older_schemas(server: MCPServer) -> list[Tool]:
+        older = {"type": "object", "properties": {}, "additionalProperties": False}
+        return [
+            tool.model_copy(update={"output_schema": older}) for tool in await list_tools(server)
+        ]
+
+    monkeypatch.setattr(MCPServer, "list_tools", list_older_schemas)
+    config = Config.model_validate({"server_url": server_url, "token": TOKEN})
+    async with remote_client(config) as remote:
+        result = await remote.call_tool("list_human_capabilities", {})
+
+    assert not result.is_error
+    assert result.structured_content is not None
+    assert result.structured_content["human"] == "ada"
 
 
 async def test_proxy_hides_and_refuses_tools_this_version_does_not_define(
@@ -144,8 +166,10 @@ async def test_the_relay_reconnects_after_the_remote_server_restarts(tmp_path: P
 class FakeClient:
     def __init__(self, calls: list[str], fail: bool = False) -> None:
         self.calls, self.fail = calls, fail
+        self.session = self
 
-    async def call_tool(self, name: str, arguments: object) -> str:
+    async def send_request(self, request: CallToolRequest, result_type: object) -> str:
+        name = request.params.name
         self.calls.append(name)
         await anyio.sleep(0.01)
         if self.fail:

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import jsonschema  # type: ignore[import-untyped]
 import pytest
 from conftest import INBOX_URL, TASK, Agent, Clock, connect, notified
 from mcp.types import TextContent
@@ -39,6 +40,20 @@ def task_request(**options: Any) -> TaskRequest:
 async def test_new_human_has_no_capabilities(agent: Agent) -> None:
     capabilities = await agent("list_human_capabilities")
     assert (capabilities["can"], capabilities["cannot"]) == ([], [])
+
+
+async def test_listed_result_schemas_accept_fields_added_later(agent: Agent) -> None:
+    task_id = await agent.request()
+    listed = {tool.name: tool.output_schema for tool in (await agent.client.list_tools()).tools}
+
+    for name, arguments in [
+        ("list_human_capabilities", {}),
+        ("get_human_task", {"task_id": task_id}),
+    ]:
+        result = await agent(name, **arguments)
+        schema = listed[name]
+        assert schema is not None
+        jsonschema.validate(result | {"added_later": 1}, schema)
 
 
 async def test_list_shows_open_tasks_filed_from_the_same_directory(

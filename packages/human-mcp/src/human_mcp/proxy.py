@@ -13,6 +13,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server, ServerRequestContext, stdio
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import (
+    CallToolRequest,
     CallToolRequestParams,
     CallToolResult,
     ListToolsResult,
@@ -114,7 +115,11 @@ class Remote:
         return await self.request(lambda client: client.list_tools(cursor=cursor))
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None) -> CallToolResult:
-        return await self.request(lambda client: client.call_tool(name, arguments))
+        # A session request skips the output schema check.
+        request = CallToolRequest(params=CallToolRequestParams(name=name, arguments=arguments))
+        return await self.request(
+            lambda client: client.session.send_request(request, CallToolResult)
+        )
 
 
 @asynccontextmanager
