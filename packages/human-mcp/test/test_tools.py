@@ -490,7 +490,7 @@ async def test_request_named_like_a_saved_capability_reuses_it(store: Store, age
         ("title", "x" * 81),
         ("steps", "x" * 301),
         ("steps", "1. a\n2. b\n3. c\n4. d"),
-        ("steps", "```\n" + "x" * 1501 + "\n```"),
+        ("steps", "```\n" + "x" * 8001 + "\n```"),
         ("why", "x" * 161),
         ("needed", "x" * 161),
     ],
@@ -567,6 +567,13 @@ async def test_commands_do_not_count_towards_the_step_limit(agent: Agent) -> Non
     assert (await agent("get_human_task", task_id=await agent.request(steps=steps)))["status"] == (
         "pending"
     )
+
+
+async def test_a_long_script_fits_in_task_and_item_steps(agent: Agent) -> None:
+    steps = "Run:\n```\n" + "x" * 6000 + "\n```"
+
+    await agent.request(steps=steps)
+    await agent.request(items=[{"title": name, "steps": steps} for name in ("One", "Two")])
 
 
 async def test_text_inside_a_longer_fence_does_not_count_towards_the_step_limit(
