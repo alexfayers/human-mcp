@@ -11,32 +11,32 @@
   {% endif %}
   <form hx-post="/tasks/{{ task.id }}" hx-target="#inbox" hx-encoding="multipart/form-data" novalidate>
     <header>
-      <div class="kind">{% if task.group_title %}{{ task.group_title }} · {{ task.group_position }} of {{ task.group_size }}{% else %}{{ task.capability }}{% endif %}</div>
-      <h3>{{ task.title | linked }}</h3>
+      <div class="kind">{% if task.group_title %}{{ task.group_title | formatted }} · {{ task.group_position }} of {{ task.group_size }}{% else %}{{ task.capability }}{% endif %}</div>
+      <h3>{{ task.title | formatted }}</h3>
       <div class="meta">{{ [task.agent or "agent", task.session_name, task.cwd, task.age_seconds | age] | select | join(" · ") }} · <span class="state{% if attention %} attention{% endif %}">{{ label }}</span></div>
     </header>
     <div class="body">
       {% if task.pr %}<p class="pr">Closes by itself once you {{ "mark it ready" if task.pr_done_when == "ready" else "review it" }}: <a href="{{ task.pr }}" class="agent-link" title="Link written by the agent">{{ task.pr }}</a></p>{% endif %}
       {% if task.follows %}
-      <p class="follows">Follow-up to: {{ task.follows.title }}{% if task.follows | answer %} - {{ task.follows | answer }}{% endif %}</p>
+      <p class="follows">Follow-up to: {{ task.follows.title | formatted }}{% if task.follows | answer %} - {{ task.follows | answer }}{% endif %}</p>
       {% endif %}
-      {% if task.why %}<p class="why">{{ task.why | linked }}</p>{% endif %}
+      {% if task.why %}<p class="why">{{ task.why | formatted }}</p>{% endif %}
       {% if task.steps %}
       <div class="steps">
         {% for text, code in task.steps | steps %}
         {% if code %}
         <div class="code"><pre>{{ text }}</pre><button type="button" class="copy quiet">Copy</button></div>
         {% else %}
-        <p>{{ text | linked }}</p>
+        <p>{{ text | formatted }}</p>
         {% endif %}
         {% endfor %}
       </div>
       {% endif %}
-      {% if task.needed %}<p class="needed">{{ task.needed | linked }}</p>{% endif %}
-      {% if task.capability_required %}<p class="required">Required items: {{ task.capability_required | join(" · ") }}</p>{% endif %}
+      {% if task.needed %}<p class="needed">{{ task.needed | formatted }}</p>{% endif %}
+      {% if task.capability_required %}<p class="required">Required items: {{ task.capability_required | join(" · ") | formatted }}</p>{% endif %}
       {% if task.messages %}
       <ul class="messages">
-        {% for message in task.messages %}<li class="{{ message.author }}">{{ message.text | linked }}</li>{% endfor %}
+        {% for message in task.messages %}<li class="{{ message.author }}">{{ message.text | formatted }}</li>{% endfor %}
       </ul>
       {% endif %}
       {% if task.fields %}

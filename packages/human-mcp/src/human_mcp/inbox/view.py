@@ -45,6 +45,11 @@ LINK = Markup(
     '<a href="{0}" target="_blank" rel="noopener noreferrer" class="agent-link"'
     ' title="Link written by the agent">{0}</a>'
 )
+INLINE = re.compile(
+    r"(?<!`)`[^`\n]+`(?!`)"
+    r"|(?<![\w*/.])\*\*(?=[^\s*/])(?:`[^`\n]*`|[^`\n])+?(?<=[^\s/])\*\*(?![\w*/])"
+    rf"|{URL.pattern}"
+)
 
 Part = tuple[str, bool]
 
@@ -66,9 +71,17 @@ def matched_parts(pattern: re.Pattern[str], text: str, group: int | str = 0) -> 
     return [part for part in [*parts, (text[end:], False)] if part[0]]
 
 
-def linked(text: str) -> Markup:
+def inline(part: str) -> Markup:
+    if part.startswith("`"):
+        return Markup("<code>{}</code>").format(part[1:-1])
+    if part.startswith("**"):
+        return Markup("<strong>{}</strong>").format(formatted(part[2:-2]))
+    return LINK.format(part)
+
+
+def formatted(text: str) -> Markup:
     return Markup().join(
-        LINK.format(part) if url else escape(part) for part, url in matched_parts(URL, text)
+        inline(part) if match else escape(part) for part, match in matched_parts(INLINE, text)
     )
 
 
@@ -133,7 +146,7 @@ templates = Environment(
 templates.filters |= {
     "steps": steps,
     "secret_parts": partial(matched_parts, SECRETS),
-    "linked": linked,
+    "formatted": formatted,
     "comment_field": comment_field,
     "age": age,
     "state": state,

@@ -20,7 +20,7 @@
 </div>
 <section class="panel" id="recent">
   <header><h2>Recent</h2></header>
-  {% call(task) items_list(recent) %}<span>{{ task.title }}</span><span class="outcome">{{ task | outcome }}</span>{% endcall %}
+  {% call(task) items_list(recent) %}<span>{{ task.title | formatted }}</span><span class="outcome">{{ task | outcome }}</span>{% endcall %}
 </section>
 <section class="panel" id="capabilities">
   <header><h2>Capabilities</h2></header>

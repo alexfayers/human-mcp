@@ -72,6 +72,7 @@ button:disabled { cursor: default; opacity: .35; pointer-events: none; }
 .task h3 { font-size: 1.05rem; font-weight: 600; margin: .2rem 0 .2rem; }
 .state.attention { color: var(--accent); font-weight: 500; }
 .body > :first-child { margin-top: .75rem; }
+code { background: var(--soft); border-radius: 4px; padding: 0 .25em; font-size: .9em; font-family: ui-monospace, "SF Mono", Menlo, monospace; overflow-wrap: anywhere; }
 .why { color: var(--muted); margin: .75rem 0 0; }
 .follows { color: var(--muted); font-size: .875rem; margin: .75rem 0 0; padding-left: .9rem; border-left: 2px solid var(--line); }
 .steps { margin-top: 1rem; }

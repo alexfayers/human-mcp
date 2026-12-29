@@ -5,7 +5,7 @@
 {% set name, required = FIELD_PREFIX ~ field.name, "" if field.optional else " required" %}
 {% endif %}
 <div class="field">
-  <span>{{ field.label | linked }}{% if field.optional %}<small>optional</small>{% endif %}</span>
+  <span>{{ field.label | formatted }}{% if field.optional %}<small>optional</small>{% endif %}</span>
   {% if field.choices is defined and field.choices | segmented %}
   <div class="segmented">
     {% for value, text in field.choices %}
