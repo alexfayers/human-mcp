@@ -326,6 +326,7 @@ class InboxTask(TaskRequest, Task):
     agent_waiting: bool
     open: bool
     question_read: bool
+    seen_messages: int
 
 
 class Alert(Model):

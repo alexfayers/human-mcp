@@ -154,14 +154,14 @@ class TaskRecord(Record):
         )
 
     @property
+    def seen_messages(self) -> int:
+        if self.agent_read_at is None:
+            return 0
+        return sum(message.created_at <= self.agent_read_at for message in self.messages)
+
+    @property
     def question_read(self) -> bool:
-        asked = [message.created_at for message in self.messages if message.author == "human"]
-        return (
-            self.status == "needs_info"
-            and self.agent_read_at is not None
-            and bool(asked)
-            and self.agent_read_at >= max(asked)
-        )
+        return self.status == "needs_info" and self.seen_messages == len(self.messages) > 0
 
     @property
     def group_title(self) -> str | None:

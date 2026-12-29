@@ -179,12 +179,15 @@ def create_app(
     max_upload_bytes: int = 25 * 1024 * 1024,
     dev: bool = False,
 ) -> Starlette:
+    chat_opened = False
+
     def render_inbox(template: str = "inbox.html") -> str:
         return render(
             template,
             tasks=store.inbox(),
             capabilities=store.capabilities(),
             github_problem=watcher and watcher.problem,
+            chat_opened=chat_opened,
         )
 
     def write(endpoint: Write) -> Endpoint:
@@ -212,7 +215,8 @@ def create_app(
             reply.text = reply.question
         if reply.secrets is None and SECRETS.search(reply.text):
             warning = render("secrets.html", task_id=task_id, reply=reply)
-            retarget = {"HX-Retarget": f"#secrets-{task_id}", "HX-Reswap": "innerHTML"}
+            box = "chat-secrets" if reply.action == "ask" else "secrets"
+            retarget = {"HX-Retarget": f"#{box}-{task_id}", "HX-Reswap": "innerHTML"}
             return HTMLResponse(warning, headers=retarget)
         text = masked(reply.text) if reply.secrets == "mask" else reply.text
         match reply.action:
@@ -236,6 +240,10 @@ def create_app(
         comments = comment_field(fields)
         values, field_files = answers(fields, form, comments, text)
         return store.complete(task_id, "" if comments else text, files + field_files, values)
+
+    async def open_chat(request: Request) -> None:
+        nonlocal chat_opened
+        chat_opened = True
 
     async def add_capability(request: Request) -> None:
         form = await request.form(max_files=MAX_FILES)
@@ -304,6 +312,7 @@ def create_app(
             Route("/", page),
             Route("/events", events),
             Route("/tasks/{task_id}", write(act), methods=["POST"]),
+            Route("/chat-opened", write(open_chat), methods=["POST"]),
             Route("/capabilities", write(add_capability), methods=["POST"]),
             Route("/capabilities/{capability_id}", write(forget), methods=["DELETE"]),
             Route("/capabilities/{capability_id}", write(edit_capability), methods=["POST"]),

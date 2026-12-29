@@ -4,7 +4,7 @@ Agents send you the stuff they can't do themselves, like running a query or revi
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/inbox-dark.png">
-  <img src="docs/images/inbox-light.png" alt="The human-mcp inbox showing a task to run a SQL query, with a Done button and options to ask for more info, do it yourself, skip it or say you cannot do it" width="680">
+  <img src="docs/images/inbox-light.png" alt="The human-mcp inbox showing a task to run a SQL query, with a chat button, a Done button and options to do it yourself, skip it or say you cannot do it" width="680">
 </picture>
 
 ## Quick start
@@ -59,9 +59,9 @@ Install [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ## Use the inbox
 
-Answer each task with Done, Ask for more info, Do it yourself, Not now or Can't do this.
+Answer each task with Done, Do it yourself, Not now or Can't do this.
 
-- Ask for more info opens a box for your question. The agent answers or changes the task.
+- Ask for more info with the chat button at the top right of the task. The agent answers or changes the task. Each of your messages shows Sent, then Seen once the agent reads it.
 - Can't do this tells agents to stop asking for that kind of task.
 - Do it yourself tells the agent to do the task itself. If it works, the agent saves that kind of task under "Do it yourself" and stops asking.
 - Not now skips the task. The agent doesn't file it again unless you ask.
@@ -74,11 +74,11 @@ Answer each task with Done, Ask for more info, Do it yourself, Not now or Can't 
   <img src="docs/images/task-form-light.png" alt="A task with typed answer fields: a yes or no question, a verdict list and a comments box" width="680">
 </picture>
 
-Ask for more info opens a box for your question:
+The chat opens beside the task:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/ask-dark.png">
-  <img src="docs/images/ask-light.png" alt="The box that opens when you choose Ask for more info, with a field for your question to the agent and Send and Cancel buttons" width="680">
+  <img src="docs/images/ask-light.png" alt="A task with its chat open beside it: a question marked Seen, the agent's answer, and a box to send another message" width="680">
 </picture>
 
 <picture>

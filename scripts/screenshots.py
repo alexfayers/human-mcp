@@ -24,6 +24,8 @@ from human_mcp.store.store import Store
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "images"
 WIDTH = 680
+CHAT_WIDTH = 1100  # Wide enough for the chat to sit beside the task.
+SLIDE_MS = 500
 SCALE = 2
 HUMAN = "sam"
 STEPS = (
@@ -124,6 +126,7 @@ def seed(data: Path) -> None:
         needed="The error rate as a percentage",
     )
     store.ask(asked, "Which region do you want, eu-west or us-east?")
+    store.mark_read(asked)
     store.reply(asked, "Use eu-west.")
     store.mark_read(query)
 
@@ -139,10 +142,17 @@ def shoot(
     selector: str,
     name: str,
     scheme: str,
+    beside: str | None = None,
 ) -> None:
-    """Saves the element with some margin."""
+    """Saves the element, and the one to its right, with some margin."""
+    # The pager is not the subject.
+    page.evaluate("document.querySelectorAll('article.task > nav').forEach(n => n.remove())")
     box = page.locator(selector).first.bounding_box()
     assert box
+    if beside:
+        right = page.locator(beside).bounding_box()
+        assert right
+        box["width"] = right["x"] + right["width"] - box["x"]
     top = page.evaluate("window.scrollY")
     bottom = box["y"] + box["height"]
     if selector.startswith("#"):
@@ -159,7 +169,7 @@ def shoot(
         clip={
             "x": max(box["x"] - pad, 0),
             "y": max(box["y"] + top - lead, 0),
-            "width": min(box["width"] + 2 * pad, WIDTH),
+            "width": min(box["width"] + 2 * pad, page.viewport_size["width"]),  # type: ignore[index]
             "height": bottom - box["y"] + lead + pad,
         },
     )
@@ -172,10 +182,6 @@ def shoot(
 def show(page: Page, index: int) -> None:
     task_id = page.locator("article.task").nth(index).get_attribute("id")
     page.evaluate(f"location.hash = '{task_id}'")
-    # The pager is not the subject. The CSS rules block inline styles, but not the style object.
-    page.evaluate(
-        "document.querySelectorAll('article.task > nav').forEach(n => n.style.display = 'none')"
-    )
 
 
 def views(page: Page, scheme: str) -> None:
@@ -183,8 +189,12 @@ def views(page: Page, scheme: str) -> None:
     shoot(page, "article.task:visible", "inbox", scheme)
     show(page, 1)
     shoot(page, "article.task:visible", "task-form", scheme)
-    page.get_by_role("button", name="Ask for more info").click()
-    shoot(page, "article.task:visible", "ask", scheme)
+    page.set_viewport_size({"width": CHAT_WIDTH, "height": 900})
+    show(page, 2)
+    page.locator(".chat-button:visible").click()
+    page.wait_for_timeout(SLIDE_MS)
+    shoot(page, "article.task:visible", "ask", scheme, beside=".chat:visible")
+    page.set_viewport_size({"width": WIDTH, "height": 900})
     page.evaluate("location.hash = '#recent'")
     shoot(page, "#recent", "recent", scheme)
     page.evaluate("location.hash = '#capabilities'")
