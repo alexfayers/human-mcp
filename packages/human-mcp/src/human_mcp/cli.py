@@ -258,9 +258,10 @@ def remote_app(
 ) -> Starlette:
     from mcp.server.transport_security import TransportSecuritySettings
 
+    from human_mcp.release import watch_releases
     from human_mcp.tools import HumanTools, create_server
 
-    tools = HumanTools(store, config)
+    tools = HumanTools(store, config, update_notice=watch_releases())
     server = create_server(tools, wakes=config.wakes)
     security = TransportSecuritySettings(enable_dns_rebinding_protection=False)
     mcp = server.streamable_http_app(
@@ -303,13 +304,18 @@ def token(config: Config) -> None:
 
 def stdio(config: Config) -> None:
     from human_mcp.proxy import run_proxy
+    from human_mcp.release import watch_releases
     from human_mcp.tools import HumanTools, create_server
 
     if config.server_url:
         return run_proxy(config)
     ensure_inbox(config)
     tools = HumanTools(
-        open_store(config), config, inbox=lambda: ensure_inbox(config), reads_files=True
+        open_store(config),
+        config,
+        inbox=lambda: ensure_inbox(config),
+        reads_files=True,
+        update_notice=watch_releases(),
     )
     create_server(tools, wakes=config.wakes).run("stdio")
 

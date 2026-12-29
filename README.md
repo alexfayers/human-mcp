@@ -121,6 +121,10 @@ notify_webhook_body = { text = "{title} {url}" }
 
 </details>
 
+## Updates
+
+human-mcp checks PyPI once a day for a newer release, and asks the agent to tell you when there is one.
+
 ## Config
 
 Keys go in `~/.config/human-mcp/config.toml`, or as `HUMAN_MCP_<KEY>` environment variables. All are optional.

@@ -1,3 +1,4 @@
+import json
 import sys
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
@@ -20,13 +21,19 @@ from mcp.types import (
 )
 
 from human_mcp.config import Config
+from human_mcp.release import UpdateNotice, watch_releases
 from human_mcp.script import read_script
 from human_mcp.tools import TOOL_NAMES, instructions
-from human_mcp.version import API_VERSION, SUPPORTED_API_VERSIONS, VERSION, VERSION_PATH
+from human_mcp.version import (
+    API_VERSION,
+    SERVER_UPDATE_COMMAND,
+    SUPPORTED_API_VERSIONS,
+    VERSION,
+    VERSION_PATH,
+)
 
 UPDATE_HINT = (
-    "Update the server (docker compose pull && docker compose up -d)"
-    " or update the human-mcp plugin so both match."
+    f"Update the server ({SERVER_UPDATE_COMMAND}) or update the human-mcp plugin so both match."
 )
 
 
@@ -167,12 +174,24 @@ async def check_server_version(config: Config) -> str | None:
     return None
 
 
-def proxy_server(remote: Remote, wakes: bool) -> Server:
+def with_update(result: CallToolResult, notice: str | None) -> CallToolResult:
+    if notice is None or result.structured_content is None:
+        return result
+    structured = result.structured_content | {"update": notice}
+    text = TextContent(type="text", text=json.dumps(structured, indent=2))
+    return result.model_copy(update={"structured_content": structured, "content": [text]})
+
+
+def proxy_server(remote: Remote, wakes: bool, update_notice: UpdateNotice = lambda: None) -> Server:
     async def list_tools(
         _: ServerRequestContext, params: PaginatedRequestParams | None
     ) -> ListToolsResult:
         listed = await remote.list_tools(cursor=params.cursor if params else None)
         listed.tools = [tool for tool in listed.tools if tool.name in TOOL_NAMES]
+        for tool in listed.tools:
+            # An older server does not declare the notice, so the client would refuse it.
+            if tool.name == "list_human_capabilities" and tool.output_schema:
+                tool.output_schema["properties"].setdefault("update", {"type": "string"})
         return listed
 
     async def call_tool(_: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
@@ -184,7 +203,10 @@ def proxy_server(remote: Remote, wakes: bool) -> Server:
                 arguments = await to_thread.run_sync(with_script_content, arguments)
             except ToolError as error:
                 return refusal(str(error))
-        return await remote.call_tool(params.name, arguments)
+        result = await remote.call_tool(params.name, arguments)
+        if params.name == "list_human_capabilities":
+            return with_update(result, update_notice())
+        return result
 
     return Server(
         "human",
@@ -198,8 +220,9 @@ def run_proxy(config: Config) -> None:
     async def serve() -> None:
         if warning := await check_server_version(config):
             print(warning, file=sys.stderr)
+        update_notice = watch_releases()
         async with remote_client(config) as remote, stdio.stdio_server() as (read, write):
-            server = proxy_server(remote, config.wakes)
+            server = proxy_server(remote, config.wakes, update_notice)
             await server.run(read, write, server.create_initialization_options())
 
     anyio.run(serve)

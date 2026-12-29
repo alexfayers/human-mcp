@@ -12,6 +12,7 @@ from mcp import Client
 from mcp.types import CallToolResult, Implementation, TextContent
 from starlette.testclient import TestClient
 
+from human_mcp import release
 from human_mcp.cli import command_notifier, inbox_server, remote_app
 from human_mcp.config import HOST, Config
 from human_mcp.inbox.app import create_app
@@ -120,6 +121,14 @@ def tools(store: Store) -> HumanTools:
 async def agent(tools: HumanTools) -> AsyncIterator[Agent]:
     async with connect(tools) as agent:
         yield agent
+
+
+@pytest.fixture(autouse=True)
+def offline_release_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    def offline(url: str) -> Any:
+        raise OSError("tests do not look for releases")
+
+    monkeypatch.setattr(release, "fetch_json", offline)
 
 
 @pytest.fixture

@@ -249,6 +249,7 @@ class Capabilities(Model):
     agent_can: list[Capability]
     token: str = Field(default_factory=list_token)
     pending: list[Pending] = []
+    update: str | None = None
 
     def saved(self, name: str) -> Capability | None:
         key = capability_id(name)

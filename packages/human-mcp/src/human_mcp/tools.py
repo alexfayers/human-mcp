@@ -31,6 +31,7 @@ from human_mcp.models import (
     Urgency,
     is_slug,
 )
+from human_mcp.release import UpdateNotice
 from human_mcp.report import notes
 from human_mcp.script import read_script
 from human_mcp.store.owners import NoTask
@@ -71,7 +72,9 @@ class HumanTools:
         config: Config,
         inbox: Callable[[], None] = lambda: None,
         reads_files: bool = False,
+        update_notice: UpdateNotice = lambda: None,
     ) -> None:
+        self._update_notice = update_notice
         self._store = store
         self._config = config
         self._inbox = inbox
@@ -84,6 +87,7 @@ class HumanTools:
         """List what the human can and can't do, and your open tasks.
 
         Do the kinds of task in agent_can yourself. Don't ask the human for them.
+        Pass an update notice on to the human.
         Pass your working directory as cwd. Reuse a capability that fits. Check pending
         before you ask again. A pending task marked orphaned was left by a session that
         ended: read it with get_human_task, or cancel it with cancel_human_task.
@@ -92,6 +96,7 @@ class HumanTools:
         capabilities = self._store.capabilities(cwd, session)
         for task in capabilities.pending:
             task.orphaned = task.orphaned or task.id in claimed
+        capabilities.update = self._update_notice()
         return capabilities
 
     def request_human(
