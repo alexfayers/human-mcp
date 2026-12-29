@@ -123,8 +123,14 @@ Steps = Annotated[
     ),
 ]
 FiniteNumber = Annotated[float, Field(allow_inf_nan=False)]
-SetByAddOn = Field(description="Set by the human-mcp add-on. Leave it out.")
-Session = Annotated[str | None, SetByAddOn]
+SetByAddOn = Annotated[str | None, Field(description="Set by the human-mcp add-on. Leave it out.")]
+ScriptFile = Annotated[
+    str | None,
+    Field(
+        description="Absolute path of a local script file for the human to run. Use it instead"
+        " of typing the script into steps, when it is long or already saved."
+    ),
+]
 TtlHours = Annotated[float, Field(gt=0, le=MAX_TTL_HOURS)]
 
 
@@ -199,6 +205,8 @@ def answers_model(fields: list[FormField]) -> type[Model]:
 class Item(Model):
     title: Title
     steps: Steps = ""
+    script_file: ScriptFile = None
+    script_content: SetByAddOn = None
     pr: PrUrl | None = None
 
 
@@ -253,6 +261,7 @@ class TaskRequest(Model):
     capability: str
     title: str
     steps: str
+    script: str = ""
     needed: str
     why: str | None
     urgency: Urgency

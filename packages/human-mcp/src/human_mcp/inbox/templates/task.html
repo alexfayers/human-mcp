@@ -32,6 +32,9 @@
         {% endfor %}
       </div>
       {% endif %}
+      {% if task.script %}
+      <div class="code"><pre>{{ task.script }}</pre><button type="button" class="copy quiet">Copy</button></div>
+      {% endif %}
       {% if task.needed %}<p class="needed">{{ task.needed | formatted }}</p>{% endif %}
       {% if task.capability_required %}<p class="required">Required items: {{ task.capability_required | join(" · ") | formatted }}</p>{% endif %}
       {% if task.messages %}

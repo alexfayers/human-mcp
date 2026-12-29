@@ -10,15 +10,18 @@ import anyio
 import httpx2
 import pytest
 import uvicorn
-from conftest import TOKEN
+from conftest import TASK, TOKEN
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, ListToolsResult, Tool
+from starlette.testclient import TestClient
 
 from human_mcp import proxy
 from human_mcp.cli import inbox_server, remote_app, stdio
 from human_mcp.config import HOST, Config
+from human_mcp.inbox.app import create_app
 from human_mcp.proxy import check_server_version, proxy_server, remote_client
+from human_mcp.store.store import Store
 from human_mcp.tools import TOOL_NAMES, HumanTools, instructions
 from human_mcp.version import API_VERSION, VERSION
 
@@ -227,7 +230,7 @@ async def test_relay_warns_once_when_only_the_package_versions_differ(
 async def test_relay_refuses_a_server_with_an_unsupported_api_version(
     server_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("human_mcp.proxy.SUPPORTED_API_VERSIONS", range(2, 4))
+    monkeypatch.setattr("human_mcp.proxy.SUPPORTED_API_VERSIONS", range(3, 5))
     config = Config.model_validate({"server_url": server_url, "token": TOKEN})
 
     with pytest.raises(SystemExit) as refused:
@@ -272,3 +275,34 @@ def test_every_public_tool_is_listed_in_tool_names() -> None:
     }
 
     assert public == set(TOOL_NAMES)
+
+
+async def test_the_add_on_sends_a_script_file_to_the_remote_server(
+    server_url: str, tmp_path: Path
+) -> None:
+    config = Config.model_validate({"server_url": server_url, "token": TOKEN})
+    script = tmp_path / "script.sh"
+    script.write_text("echo from-the-agent-machine")
+    item_script = tmp_path / "item.sh"
+    item_script.write_text("echo for-one-item")
+
+    async with remote_client(config) as remote, Client(proxy_server(remote, wakes=False)) as agent:
+        listed = await agent.call_tool("list_human_capabilities", {})
+        assert listed.structured_content is not None
+        task = TASK | {"token": listed.structured_content["token"]}
+        items = [{"title": "Own", "script_file": str(item_script)}, {"title": "Shared"}]
+        filed = await agent.call_tool(
+            "request_human", task | {"script_file": str(script), "items": items}
+        )
+        missing = await agent.call_tool(
+            "request_human", task | {"script_file": str(tmp_path / "missing")}
+        )
+
+    assert filed.structured_content is not None
+    inbox = TestClient(
+        create_app(Store(tmp_path / "server", human="ada")), base_url="http://127.0.0.1"
+    )
+    page = inbox.get("/").text
+    assert "<pre>echo from-the-agent-machine</pre>" in page
+    assert "<pre>echo for-one-item</pre>" in page
+    assert missing.is_error and "Could not read script_file" in str(missing.content)

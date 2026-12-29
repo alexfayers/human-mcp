@@ -85,6 +85,7 @@ class TaskRecord(Record):
     capability: Mapped[str] = mapped_column(default="")
     title: Mapped[str]
     steps: Mapped[str]
+    script: Mapped[str] = mapped_column(default="")
     needed: Mapped[str]
     why: Mapped[str | None]
     urgency: Mapped[Urgency]

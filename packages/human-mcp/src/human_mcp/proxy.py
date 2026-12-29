@@ -5,10 +5,12 @@ from typing import Any
 
 import anyio
 import httpx2
+from anyio import to_thread
 from anyio.abc import TaskGroup
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.server import Server, ServerRequestContext, stdio
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import (
     CallToolRequestParams,
     CallToolResult,
@@ -18,6 +20,7 @@ from mcp.types import (
 )
 
 from human_mcp.config import Config
+from human_mcp.script import read_script
 from human_mcp.tools import TOOL_NAMES, instructions
 from human_mcp.version import API_VERSION, SUPPORTED_API_VERSIONS, VERSION, VERSION_PATH
 
@@ -25,6 +28,24 @@ UPDATE_HINT = (
     "Update the server (docker compose pull && docker compose up -d)"
     " or update the human-mcp plugin so both match."
 )
+
+
+def refusal(text: str) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+
+
+def with_script_content(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Replace each script_file with its content, which the remote server cannot read."""
+    if isinstance(items := arguments.get("items"), list):
+        arguments = arguments | {
+            "items": [
+                with_script_content(item) if isinstance(item, dict) else item for item in items
+            ]
+        }
+    if not isinstance(path := arguments.get("script_file"), str):
+        return arguments
+    rest = {name: value for name, value in arguments.items() if name != "script_file"}
+    return rest | {"script_content": read_script(path)}
 
 
 class Remote:
@@ -156,9 +177,14 @@ def proxy_server(remote: Remote, wakes: bool) -> Server:
 
     async def call_tool(_: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
         if params.name not in TOOL_NAMES:
-            unknown = TextContent(type="text", text=f"Unknown tool: {params.name}")
-            return CallToolResult(content=[unknown], is_error=True)
-        return await remote.call_tool(params.name, params.arguments)
+            return refusal(f"Unknown tool: {params.name}")
+        arguments = params.arguments
+        if params.name == "request_human" and arguments:
+            try:
+                arguments = await to_thread.run_sync(with_script_content, arguments)
+            except ToolError as error:
+                return refusal(str(error))
+        return await remote.call_tool(params.name, arguments)
 
     return Server(
         "human",
