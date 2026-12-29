@@ -20,7 +20,8 @@ from human_mcp.models import (
     PrDoneWhen,
     PrUrl,
     Receipt,
-    Session,
+    ScriptFile,
+    SetByAddOn,
     Steps,
     Task,
     TaskChanges,
@@ -31,6 +32,7 @@ from human_mcp.models import (
     is_slug,
 )
 from human_mcp.report import notes
+from human_mcp.script import read_script
 from human_mcp.store.owners import NoTask
 from human_mcp.store.store import Store
 from human_mcp.version import VERSION
@@ -68,13 +70,16 @@ class HumanTools:
         store: Store,
         config: Config,
         inbox: Callable[[], None] = lambda: None,
+        reads_files: bool = False,
     ) -> None:
         self._store = store
         self._config = config
         self._inbox = inbox
+        # Only a server on the agent's machine can read the agent's files.
+        self._reads_files = reads_files
 
     def list_human_capabilities(
-        self, cwd: str | None = None, session: Session = None, session_label: Session = None
+        self, cwd: str | None = None, session: SetByAddOn = None, session_label: SetByAddOn = None
     ) -> Capabilities:
         """List what the human can and can't do, and your open tasks.
 
@@ -106,9 +111,11 @@ class HumanTools:
         ttl_hours: TtlHours | None = None,
         pr: PrUrl | None = None,
         pr_done_when: PrDoneWhen = "reviewed",
-        session: Session = None,
-        session_label: Session = None,
+        session: SetByAddOn = None,
+        session_label: SetByAddOn = None,
         agent: Annotated[str | None, Resolve(client_name)] = None,
+        script_file: ScriptFile = None,
+        script_content: SetByAddOn = None,
     ) -> Receipt:
         """Give the human a task you can't do yourself.
 
@@ -136,10 +143,12 @@ class HumanTools:
         self._store.seen(session)
         capabilities = self._store.capabilities(cwd, session)
         saved = checked_capability(capability, token, capabilities)
+        script = self._script(script_file, script_content) or ""
         request = TaskRequest(
             capability=saved.summary if saved else capability,
             title=title,
             steps=steps,
+            script=script,
             needed=needed or "",
             why=why,
             urgency=urgency,
@@ -154,7 +163,13 @@ class HumanTools:
         ttl = self._config.default_ttl_hours if ttl_hours is None else ttl_hours
         requests = [
             request.model_copy(
-                update={"title": item.title, "steps": item.steps or steps}
+                update={
+                    "title": item.title,
+                    "steps": item.steps or steps,
+                    "script": script
+                    if (own := self._script(item.script_file, item.script_content)) is None
+                    else own,
+                }
                 | watching(item.pr or pr, pr_done_when)
             )
             for item in items or []
@@ -175,7 +190,17 @@ class HumanTools:
             id=task_id, status=task.status, needs_agent=task.needs_agent, inbox_url=task_url
         )
 
-    def get_human_task(self, task_id: str, session: Session = None) -> TaskResult:
+    def _script(self, path: str | None, content: str | None) -> str | None:
+        if content is not None or path is None:
+            return content
+        if not self._reads_files:
+            raise ToolError(
+                "script_file works only with a local human-mcp server or through its add-on."
+                " Put the script in steps."
+            )
+        return read_script(path)
+
+    def get_human_task(self, task_id: str, session: SetByAddOn = None) -> TaskResult:
         """Read a task's status and result without waiting."""
         self._store.seen(session)
         return self._result(self._task(task_id, session), session)
@@ -183,7 +208,7 @@ class HumanTools:
     async def wait_for_human(
         self,
         task_id: str,
-        session: Session = None,
+        session: SetByAddOn = None,
         report_progress: Annotated[Progress | None, Resolve(progress_reporter)] = None,
     ) -> TaskResult:
         """Wait a while for the human to finish a task. Call again while it is pending."""
@@ -202,7 +227,7 @@ class HumanTools:
             session,
         )
 
-    def reply_to_human(self, task_id: str, text: str, session: Session = None) -> TaskResult:
+    def reply_to_human(self, task_id: str, text: str, session: SetByAddOn = None) -> TaskResult:
         """Answer the human's question on a task, in a sentence or two.
 
         Don't repeat the steps. Returns the group if the task is in one.
@@ -217,7 +242,7 @@ class HumanTools:
         steps: Steps | None = None,
         needed: Note | None = None,
         fields: Form | None = None,
-        session: Session = None,
+        session: SetByAddOn = None,
     ) -> TaskResult:
         """Change a task the human sent back, and say what changed in a sentence.
 
@@ -232,7 +257,7 @@ class HumanTools:
         tool: str,
         task_id: str,
         text: str,
-        session: Session,
+        session: SetByAddOn,
         changes: TaskChanges | None = None,
     ) -> CallToolResult:
         self._store.seen(session)
@@ -243,14 +268,14 @@ class HumanTools:
             )
         return self.get_human_task(task.group_id or task_id, session)
 
-    def cancel_human_task(self, task_id: str, session: Session = None) -> TaskResult:
+    def cancel_human_task(self, task_id: str, session: SetByAddOn = None) -> TaskResult:
         """Withdraw a task, or the unfinished tasks in a group."""
         self._store.seen(session)
         self._task(task_id, session)
         self._store.cancel(task_id, owner=session)
         return self.get_human_task(task_id, session)
 
-    def confirm_human_agent_can(self, task_id: str, session: Session = None) -> Capabilities:
+    def confirm_human_agent_can(self, task_id: str, session: SetByAddOn = None) -> Capabilities:
         """Save that you do this kind of task yourself, after the human sent a task back
         with "Do it yourself" and you did it. Pass the task id. Don't call it if it failed.
         """
@@ -260,10 +285,10 @@ class HumanTools:
             raise ToolError("That task was not sent back with Do it yourself.")
         return self._store.capabilities()
 
-    def _task(self, task_id: str, session: Session) -> Task:
+    def _task(self, task_id: str, session: SetByAddOn) -> Task:
         return found(task_id, self._store.task(task_id, session))
 
-    def _result(self, task: Task, session: Session) -> CallToolResult:
+    def _result(self, task: Task, session: SetByAddOn) -> CallToolResult:
         self._inbox()
         self._store.mark_read(task.id, session)
         attachments = [

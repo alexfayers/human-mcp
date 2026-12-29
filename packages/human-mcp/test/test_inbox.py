@@ -891,3 +891,34 @@ async def test_inbox_ages_a_task_by_the_time_since_it_was_filed(
     [task] = store.inbox()
 
     assert task.age_seconds == 30
+
+
+async def test_a_script_file_shows_as_a_code_block_on_the_task_and_each_item(
+    client: TestClient, store: Store, tmp_path: Path
+) -> None:
+    long = tmp_path / "long.sh"
+    long.write_text("echo '<b>'\n" + "#" * 9000)
+    own = tmp_path / "own.sh"
+    own.write_text("echo own-script")
+    empty = tmp_path / "empty.sh"
+    empty.touch()
+
+    async with connect(HumanTools(store, Config(), reads_files=True)) as agent:
+        receipt = await agent(
+            "request_human",
+            capability="Run scripts",
+            title="Run both",
+            token=await agent.token(),
+            script_file=str(long),
+            items=[
+                {"title": "Shared"},
+                {"title": "Own", "script_file": str(own)},
+                {"title": "Empty", "script_file": str(empty)},
+            ],
+        )
+        read = await agent("get_human_task", task_id=receipt["id"])
+
+    page = client.get("/").text
+    assert page.count("<pre>echo &#39;&lt;b&gt;&#39;\n" + "#" * 9000 + "</pre>") == 1
+    assert page.count("<pre>echo own-script</pre>") == 1
+    assert "#" * 100 not in json.dumps(read)

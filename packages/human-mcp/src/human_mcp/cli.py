@@ -308,7 +308,9 @@ def stdio(config: Config) -> None:
     if config.server_url:
         return run_proxy(config)
     ensure_inbox(config)
-    tools = HumanTools(open_store(config), config, inbox=lambda: ensure_inbox(config))
+    tools = HumanTools(
+        open_store(config), config, inbox=lambda: ensure_inbox(config), reads_files=True
+    )
     create_server(tools, wakes=config.wakes).run("stdio")
 
 

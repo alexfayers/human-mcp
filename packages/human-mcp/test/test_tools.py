@@ -1,7 +1,8 @@
+import os
 import re
 import sqlite3
 import threading
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1085,3 +1086,45 @@ def test_notify_command_gets_agent_text_that_cannot_act_as_a_flag_or_control_cod
     assert "\x1b" not in title
     assert "\n" not in title
     assert "hi" in title
+
+
+@pytest.mark.parametrize(
+    ("name", "problem"),
+    [
+        ("pipe", "not a file"),
+        ("binary.bin", "not a UTF-8 text file"),
+        ("relative.sh", "absolute path"),
+    ],
+)
+async def test_a_script_file_that_cannot_be_shown_is_refused(
+    store: Store, tmp_path: Path, name: str, problem: str
+) -> None:
+    os.mkfifo(tmp_path / "pipe")
+
+    def release_a_blocked_reader() -> None:
+        with suppress(OSError):  # Fails at once when nothing reads the pipe.
+            os.close(os.open(tmp_path / "pipe", os.O_WRONLY | os.O_NONBLOCK))
+
+    timeout = threading.Timer(5, release_a_blocked_reader)
+    timeout.start()
+    (tmp_path / "binary.bin").write_bytes(b"\x00\x01")
+    path = name if name == "relative.sh" else str(tmp_path / name)
+
+    async with connect(HumanTools(store, Config(), reads_files=True)) as agent:
+        error = await agent.refused(
+            "request_human", **TASK, token=await agent.token(), script_file=path
+        )
+    timeout.cancel()
+
+    assert problem in error
+
+
+async def test_a_remote_server_reads_no_script_file(agent: Agent, tmp_path: Path) -> None:
+    script = tmp_path / "script.sh"
+    script.write_text("echo secret")
+
+    error = await agent.refused(
+        "request_human", **TASK, token=await agent.token(), script_file=str(script)
+    )
+
+    assert "local human-mcp server" in error

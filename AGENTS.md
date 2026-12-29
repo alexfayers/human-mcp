@@ -23,7 +23,7 @@ Use request_human only for something you can't do yourself: a command or query y
 | `cancel_human_task` | Withdraws a task. |
 | `confirm_human_agent_can` | Saves a kind of task as one the agent does itself, after the human sent it back with "Do it yourself" and the agent did it. |
 
-A task can ask for typed answers with `fields`, hold several similar tasks with `items`, and wait for an earlier task with `after`.
+A task can ask for typed answers with `fields`, hold several similar tasks with `items`, and wait for an earlier task with `after`. To give the human a long or saved script, pass its absolute path as `script_file`, on the task or an item. It works with a local server or through an add-on, not with direct HTTP calls, and has no length limit.
 
 ## Writing an add-on
 
